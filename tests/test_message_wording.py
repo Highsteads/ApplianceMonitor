@@ -118,7 +118,7 @@ def test_the_finish_message_is_the_sentence_asked_for(plugin, appliance, pushove
     _finished(appliance, minutes=62, kwh=0.99)
     title, body = _send(plugin, appliance, pushover, "doorReady")
     assert body == ("The washing machine has finished after 62 minutes and used "
-                    "about 1 kWh. The door is unlocking now.")
+                    "about 1 kWh. The door should be unlocked now.")
     assert title == "Washing machine finished"
 
 
@@ -128,10 +128,57 @@ def test_the_cost_is_added_only_when_one_was_measured(plugin, appliance, pushove
     _, body = _send(plugin, appliance, pushover, "doorReady")
     assert body == ("The washing machine has finished after 58 minutes and used "
                     "about 0.8 kWh, which is about 30p at the current rate. "
-                    "The door is unlocking now.")
+                    "The door should be unlocked now.")
     _finished(appliance, minutes=58, kwh=0.837, cost=0.0)
     _, body = _send(plugin, appliance, pushover, "doorReady")
     assert "rate" not in body and "p " not in body.replace("ap", "")
+
+
+# The door sentence belongs only to an appliance with a door lock, which is
+# one whose door-ready delay is above nought. The alert goes out once that
+# delay has passed, so it says the door should be unlocked, not "unlocking".
+
+@pytest.mark.parametrize("delay", ["0", 0, "", "   ", None, "abc", "-3", "0.4", "nan"])
+def test_no_door_sentence_without_a_door_delay(plugin, appliance, pushover, delay):
+    appliance.name = "Tumble Dryer Monitor"
+    appliance.pluginProps["doorDelayMinutes"] = delay
+    _finished(appliance, minutes=62, kwh=0.99, cost=0.30)
+    title, body = _send(plugin, appliance, pushover, "doorReady")
+    assert body == ("The tumble dryer has finished after 62 minutes and used "
+                    "about 1 kWh, which is about 30p at the current rate.")
+    assert "door" not in body.lower() and "unlock" not in body.lower()
+    assert title == "Tumble dryer finished"
+
+
+def test_no_door_sentence_when_the_delay_was_never_saved(plugin, appliance, pushover):
+    appliance.name = "Dishwasher"
+    del appliance.pluginProps["doorDelayMinutes"]
+    _finished(appliance, minutes=0, kwh=0.0)
+    _, body = _send(plugin, appliance, pushover, "doorReady")
+    assert body == "The dishwasher has finished."
+
+
+@pytest.mark.parametrize("delay", ["1", "2", 2, "30", "2.0"])
+def test_the_door_sentence_is_added_when_there_is_a_door_delay(plugin, appliance,
+                                                              pushover, delay):
+    appliance.name = "Washing Machine Appliance Monitoring"
+    appliance.pluginProps["doorDelayMinutes"] = delay
+    _finished(appliance, minutes=62, kwh=0.99)
+    _, body = _send(plugin, appliance, pushover, "doorReady")
+    assert body == ("The washing machine has finished after 62 minutes and used "
+                    "about 1 kWh. The door should be unlocked now.")
+
+
+def test_no_message_says_the_door_is_still_unlocking(plugin, appliance, pushover):
+    # The alert is sent after the delay, when "unlocking now" is no longer true.
+    for delay in ("0", "2"):
+        appliance.pluginProps["doorDelayMinutes"] = delay
+        _finished(appliance, minutes=62, kwh=0.99, finished_at=1_800_000_000)
+        for event_id in ("cycleStarted", "doorReady", "socketReminder"):
+            _, body = _send(plugin, appliance, pushover, event_id)
+            assert "unlocking" not in body
+            if event_id != "doorReady" or delay == "0":
+                assert "door" not in body.lower()
 
 
 def test_unmeasured_energy_is_left_out_rather_than_shown_as_nought(plugin, appliance,
@@ -139,7 +186,8 @@ def test_unmeasured_energy_is_left_out_rather_than_shown_as_nought(plugin, appli
     appliance.name = "Dishwasher"
     _finished(appliance, minutes=45, kwh=0.0, cost=0.0)
     _, body = _send(plugin, appliance, pushover, "doorReady")
-    assert body == "The dishwasher has finished after 45 minutes. The door is unlocking now."
+    assert body == ("The dishwasher has finished after 45 minutes. "
+                    "The door should be unlocked now.")
 
 
 def test_a_cycle_with_no_recorded_length_does_not_say_nought_minutes(plugin, appliance,
@@ -147,7 +195,7 @@ def test_a_cycle_with_no_recorded_length_does_not_say_nought_minutes(plugin, app
     appliance.name = "Dishwasher"
     _finished(appliance, minutes=0, kwh=0.0)
     _, body = _send(plugin, appliance, pushover, "doorReady")
-    assert body == "The dishwasher has finished. The door is unlocking now."
+    assert body == "The dishwasher has finished. The door should be unlocked now."
 
 
 def test_the_socket_reminder_says_when_the_cycle_finished(plugin, appliance, pushover):
@@ -258,7 +306,7 @@ def test_an_absurd_cost_is_left_out_and_the_message_still_goes(plugin, appliance
     title, body = _send(plugin, appliance, pushover, "doorReady")
     assert title == "Washing machine finished"
     assert body == ("The washing machine has finished after 62 minutes and used "
-                    "about 1 kWh. The door is unlocking now.")
+                    "about 1 kWh. The door should be unlocked now.")
 
 
 @pytest.mark.parametrize("kwh", [float("inf"), float("nan")])
@@ -267,7 +315,7 @@ def test_an_absurd_energy_figure_is_left_out(plugin, appliance, pushover, kwh):
     _finished(appliance, kwh=kwh, cost=0.3)
     _, body = _send(plugin, appliance, pushover, "doorReady")
     assert body == ("The washing machine has finished after 62 minutes. "
-                    "The door is unlocking now.")
+                    "The door should be unlocked now.")
 
 
 def test_a_message_that_cannot_be_built_is_still_sent_plainly(plugin, plugin_mod,

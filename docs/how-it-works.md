@@ -39,7 +39,7 @@ The Event Log gets one line with all of this, and the appliance shows **doorWait
 
 ## After the cycle
 
-Many washing machines keep the door locked for a minute or two after they stop, so the door-ready alert waits for the **door-ready delay**, measured from the moment the power stopped. If that delay is shorter than the debounce time, the alert goes out with the next reading after the cycle is recorded.
+Many washing machines keep the door locked for a minute or two after they stop, so the door-ready alert waits for the **door-ready delay**, measured from the moment the power stopped. If that delay is shorter than the debounce time, the alert goes out with the next reading after the cycle is recorded. With a delay above 0 the message ends by saying the door should be unlocked now. With a delay of 0 it leaves the door out.
 
 Later, when the **socket-reminder delay** has passed, again measured from the moment the power stopped, the plugin sends the reminder to switch the wall socket off, if you asked for it, and goes back to **idle**, ready for the next cycle.
 

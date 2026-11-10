@@ -2,7 +2,7 @@
 
 **Know when the washing is done, from the power the machine draws.**
 
-**Version:** 1.12.0 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later, and a plug or meter that reports watts
+**Version:** 1.12.1 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later, and a plug or meter that reports watts
 
 **[Read the full guide](https://highsteads.github.io/ApplianceMonitor/)** — setting up, what everything means, and what to do when something goes wrong.
 
@@ -12,7 +12,7 @@
 
 This plugin lets [Indigo](https://www.indigodomo.com) tell you when a washing machine, tumble dryer, dishwasher or any other appliance with a cycle has started and finished. It watches the power the appliance draws through a plug or meter that Indigo already reads, so the appliance needs nothing fitted. It only watches, and never switches anything on or off.
 
-- **Tells you when the cycle has finished and the door is ready to open,** after a delay you set to match the appliance's door lock, and can tell you when a cycle starts as well.
+- **Tells you when the cycle has finished and the door is ready to open,** after a delay you set to match the appliance's door lock (set it to 0 for an appliance with no door lock, and the message leaves the door out), and can tell you when a cycle starts as well.
 - **Reminds you to switch off the wall socket** a while after the cycle ends, if no new cycle has started.
 - **Sends the alerts by Pushover or email, or both,** to one person or several, with titles you choose for each appliance.
 - **Records each cycle** — how long it ran, its highest power draw, the energy it used and, if you give it your electricity price, what it cost.
@@ -40,6 +40,8 @@ Any Indigo device that reports an appliance's power in watts. I use Shelly plugs
 The [full guide](https://highsteads.github.io/ApplianceMonitor/) goes through each step, explains every setting, and shows how to tune the thresholds for other appliances.
 
 ## What's new
+
+**v1.12.1** — The finished message mentions the door only for an appliance with a door-ready delay above 0, and now says *The door should be unlocked now.*, which is true when the alert arrives. With a delay of 0 it says only that the cycle has finished.
 
 **v1.12.0** — The alerts now read as plain sentences, such as *The washing machine has finished after 62 minutes and used about 1 kWh. The door is unlocking now.* A new setting says what the alerts call each appliance, and a title you leave blank now names it.
 

@@ -28,10 +28,10 @@ Each alert has a title and a message, and both name the appliance. The name come
 | Alert | Title to start with | Message |
 |---|---|---|
 | Cycle start | Washing machine started | *The washing machine has started a cycle.* |
-| Door ready | Washing machine finished | *The washing machine has finished after 58 minutes and used about 0.8 kWh, which is about 30p at the current rate. The door is unlocking now.* |
+| Door ready | Washing machine finished | *The washing machine has finished after 58 minutes and used about 0.8 kWh, which is about 30p at the current rate. The door should be unlocked now.* |
 | Socket reminder | Switch off the washing machine socket | *The washing machine finished at 11:31am and has not started another cycle. Please switch its wall socket off.* |
 
-The door-ready message gives the energy used only when it could be measured, and the cost only when the appliance has a rate variable that held a sensible rate when the cycle ended. The cost is the energy used at that rate, so a house running on its own solar or battery may have paid less.
+The door-ready message ends with *The door should be unlocked now.* only when the appliance's **Door-ready delay** is above 0. Set the delay to 0 for an appliance with no door lock, such as a tumble dryer, and the message says only that the cycle has finished. It gives the energy used only when it could be measured, and the cost only when the appliance has a rate variable that held a sensible rate when the cycle ended. The cost is the energy used at that rate, so a house running on its own solar or battery may have paid less.
 
 You can give each appliance its own titles, such as "Wash done" or "Dryer done", with the three title settings. Leave a title blank to use the one shown above.
 

@@ -7,6 +7,14 @@ nav_order: 10
 
 The newest version is at the top.
 
+## 1.12.1 — 10 November 2026
+
+The finished message no longer talks about a door lock the appliance does not have.
+
+- The message mentions the door only when the appliance's **Door-ready delay** is above 0. Set the delay to 0 for a tumble dryer or anything else with no door lock, and the message says only that the cycle has finished, with its length, energy and cost as before.
+- Where it does mention the door it now says *The door should be unlocked now.* The alert goes out once the delay has passed, so *The door is unlocking now.* was no longer true by the time you read it.
+- The example beside **Rate variable (optional)** is now a neutral name, *electricity_rate_p*.
+
 ## 1.12.0 — 10 November 2026
 
 The alerts now read as plain sentences. Where the door-ready message used to say *Washing Machine Appliance Monitoring: cycle complete after 62 min — door unlocking now. Used 0.99 kWh.*, it now says *The washing machine has finished after 62 minutes and used about 1 kWh. The door is unlocking now.*

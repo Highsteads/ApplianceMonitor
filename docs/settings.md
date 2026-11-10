@@ -52,7 +52,7 @@ The starting names are the ones my Shelly Direct plugin uses. For another meter,
 
 | Setting | What it does | To start with |
 |---|---|---|
-| **Door-ready delay (min)** | How long after the power stops the door-ready alert and trigger go out. Set it to the time your appliance keeps its door locked. It runs from the moment the power stopped, not from the end of the debounce time. | 2 |
+| **Door-ready delay (min)** | How long after the power stops the door-ready alert and trigger go out. Set it to the time your appliance keeps its door locked, or to 0 if it has no door lock: the alert then goes out as soon as the cycle is recorded and does not mention the door. It runs from the moment the power stopped, not from the end of the debounce time. | 2 |
 | **Socket-reminder delay (min)** | How long after the power stops the socket reminder and trigger go out, if no new cycle has started. It must be longer than the door-ready delay. | 30 |
 
 ### Pushover

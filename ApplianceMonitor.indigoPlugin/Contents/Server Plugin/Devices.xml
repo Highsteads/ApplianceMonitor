@@ -41,7 +41,7 @@
                 <Label>Rate variable (optional):</Label>
             </Field>
             <Field id="label_rateVariableName_info" type="label">
-                <Label>Name of an Indigo variable holding your electricity import rate in pence per kWh (e.g. "tracker_rate_today"). When set, every finished cycle gets a cost: cycle kWh times the rate at cycle end. Leave blank to skip costing.</Label>
+                <Label>Name of an Indigo variable holding your electricity import rate in pence per kWh (e.g. "electricity_rate_p"). When set, every finished cycle gets a cost: cycle kWh times the rate at cycle end. Leave blank to skip costing.</Label>
             </Field>
 
             <Field id="separator1" type="separator"/>
@@ -106,7 +106,7 @@
                 <Label>Door-ready delay (min):</Label>
             </Field>
             <Field id="label_doorDelayMinutes_info" type="label">
-                <Label>Fires the doorReady event this long after the power actually stopped - NOT after the debounce window above. Set it to the appliance's door-lock release delay. If it is shorter than the debounce, the alert goes out on the same tick the cycle is declared ended.</Label>
+                <Label>Fires the doorReady event this long after the power actually stopped - NOT after the debounce window above. Set it to the appliance's door-lock release delay. Set it to 0 for an appliance with no door lock: the finished message then leaves the door out. If it is shorter than the debounce, the alert goes out on the same tick the cycle is declared ended.</Label>
             </Field>
 
             <Field id="socketReminderMinutes" type="textfield" defaultValue="30">

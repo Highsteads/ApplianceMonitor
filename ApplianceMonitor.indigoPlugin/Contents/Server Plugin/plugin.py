@@ -7,7 +7,15 @@
 #              events: cycleStarted, doorReady, socketReminder.
 # Author:      CliveS & Claude Opus 5, Claude Opus 5.5, Claude Fable 5.2
 # Date:        10-11-2026
-# Version:     1.12.0
+# Version:     1.12.1
+#
+# v1.12.1 (10-11-2026): the finished-cycle message mentions the door only for
+# an appliance with a door lock, which is one whose door-ready delay is above
+# 0. With 0 (or a blank or unreadable delay) it says only that the cycle has
+# finished. Where it does mention the door it now says "The door should be
+# unlocked now.", because the alert goes out after the delay has passed and
+# "unlocking now" was no longer true. The rate-variable example in the device
+# dialog is a neutral name ("electricity_rate_p").
 #
 # v1.12.0 (10-11-2026): every message the plugin sends is now a plain sentence.
 # "Washing Machine Appliance Monitoring: cycle complete after 62 min (dash) door
@@ -199,7 +207,7 @@
 #
 # v1.3.0 (11-06-2026): COST-PER-CYCLE. New optional ConfigUI field
 # rateVariableName — the name of an Indigo variable holding the electricity
-# import rate in pence/kWh (e.g. "tracker_rate_today"). When set, every
+# import rate in pence/kWh (e.g. "electricity_rate_p"). When set, every
 # finished cycle computes cost = cycle kWh × rate at cycle end, written to
 # new states lastCycleCostGbp + lastCycleRateP, appended to the cycle-ended
 # log line, and added to the doorReady Pushover ("Used 0.84 kWh (~£0.20)").
@@ -266,7 +274,7 @@ except ImportError:
 # ============================================================
 
 PLUGIN_ID       = "com.clives.indigoplugin.appliancemonitor"
-PLUGIN_VERSION  = "1.12.0"
+PLUGIN_VERSION  = "1.12.1"
 PUSHOVER_PLUGIN = "io.thechad.indigoplugin.pushover"
 TICK_SECONDS    = 20
 
@@ -514,6 +522,19 @@ def _say_time(epoch):
     return f"{hour}:{when.minute:02d}{suffix}"
 
 
+def _has_door_lock(dev):
+    """True when the appliance has a door-ready delay above nought.
+
+    A delay of 0 is how the owner says there is no door lock to wait for (a
+    tumble dryer, a dishwasher). A blank or unreadable delay counts as none,
+    so the message never claims a lock nobody set.
+    """
+    try:
+        return int(float(dev.pluginProps.get("doorDelayMinutes"))) > 0
+    except Exception:
+        return False
+
+
 def _build_message(dev, event_id):
     """Return (default title, body) for one of the three alerts, or None.
 
@@ -537,7 +558,12 @@ def _build_message(dev, event_id):
             said_cost = _say_money(cost) if cost > 0 else None
             if said_cost:
                 body += f", which is {said_cost} at the current rate"
-        return f"{label} finished", body + ". The door is unlocking now."
+        body += "."
+        # Sent once the door-ready delay has passed, so the lock has had its
+        # time: say what is true then, and only for an appliance with a lock.
+        if _has_door_lock(dev):
+            body += " The door should be unlocked now."
+        return f"{label} finished", body
     if event_id == "socketReminder":
         finished_at = _i(dev.states.get("cycleFinishedAt"), 0)
         said_time   = _say_time(finished_at) if finished_at > 0 else None
