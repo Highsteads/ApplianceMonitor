@@ -16,6 +16,8 @@ The alerts now read as plain sentences. Where the door-ready message used to say
 - The socket reminder now says when the cycle finished, so two reminders on one day no longer read the same.
 - A title you leave blank now names the appliance, such as *Washing machine finished*. A title you have typed is used as before.
 - The test message uses the same name.
+- A name the plugin works out keeps a brand or model as you wrote it, so a device called "LG Washer" is *the LG washer*.
+- If a stored figure is ever nonsense, the plugin leaves that figure out and still sends the message.
 
 ## 1.11.0 — 27 September 2026
 

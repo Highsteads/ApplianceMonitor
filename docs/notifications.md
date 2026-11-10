@@ -23,7 +23,7 @@ A cycle that runs far too long does not send an alert of its own. It runs the **
 
 ## What they say
 
-Each alert has a title and a message, and both name the appliance. The name comes from **Name used in messages** in the appliance's settings. Type it as you would say it after "the", such as *washing machine*. If you leave it blank, the plugin works it out from the device's name in Indigo: it drops words such as "Appliance Monitor" from the end and writes the rest in small letters, so a device called *Washing Machine Appliance Monitoring* becomes *the washing machine*.
+Each alert has a title and a message, and both name the appliance. The name comes from **Name used in messages** in the appliance's settings. Type it as you would say it after "the", such as *washing machine*. If you leave it blank, the plugin works it out from the device's name in Indigo: it drops words such as "Appliance Monitor" from the end and writes the rest in small letters, so a device called *Washing Machine Appliance Monitoring* becomes *the washing machine*. A word in capitals or with a number in it, such as a make or model, is left as you wrote it, so *LG Washer* becomes *the LG washer*.
 
 | Alert | Title to start with | Message |
 |---|---|---|

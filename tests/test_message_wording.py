@@ -47,6 +47,9 @@ def _send(plugin, appliance, pushover, event_id):
     ("  Dishwasher   Appliance  Monitor ",   "dishwasher"),
     ("Appliance Monitor",                    "appliance"),
     ("",                                     "appliance"),
+    ("LG Washer Monitor",                    "LG washer"),
+    ("AEG T8 Dryer",                         "AEG T8 dryer"),
+    ("A Washer",                             "a washer"),
 ])
 def test_the_name_is_worked_out_from_the_device_name(plugin_mod, appliance,
                                                      device_name, expected):
@@ -58,6 +61,12 @@ def test_a_name_typed_in_the_settings_wins_and_keeps_its_capitals(plugin_mod, ap
     appliance.name = "Washing Machine Appliance Monitoring"
     appliance.pluginProps["friendlyName"] = "  the Bosch dishwasher "
     assert plugin_mod._friendly_name(appliance) == "Bosch dishwasher"
+
+
+def test_a_typed_name_of_just_the_counts_as_blank(plugin_mod, appliance):
+    appliance.name = "Tumble Dryer Monitor"
+    appliance.pluginProps["friendlyName"] = " The "
+    assert plugin_mod._friendly_name(appliance) == "tumble dryer"
 
 
 def test_a_blank_typed_name_falls_back_to_the_device_name(plugin_mod, appliance):
@@ -86,7 +95,7 @@ def test_kwh_in_words(plugin_mod, kwh, expected):
 
 
 @pytest.mark.parametrize("gbp, expected", [
-    (0.354, "about 35p"), (0.004, "less than 1p"), (0.996, "about £1.00"),
+    (0.354, "about 35p"), (0.004, "less than 1p"), (0.996, "about £1"),
     (1.2, "about £1.20"), (0.01, "about 1p"),
 ])
 def test_money_in_words(plugin_mod, gbp, expected):
@@ -222,3 +231,57 @@ def test_the_source_holds_the_pound_sign_only_as_an_escape_in_messages():
             segment = ast.get_source_segment(source, node)
             assert segment.isascii(), f"{node.name} holds a non-ASCII character"
     assert found == wanted
+
+
+# ------------------------------------------- a bad figure never loses the message
+
+def test_whole_pounds_have_no_trailing_noughts(plugin_mod):
+    assert plugin_mod._say_money(1.0) == "about \u00a31"
+    assert plugin_mod._say_money(2.004) == "about \u00a32"
+    assert plugin_mod._say_money(1.2) == "about \u00a31.20"
+
+
+def test_an_absurd_finish_time_gives_the_sentence_without_a_time(plugin, appliance,
+                                                                 pushover):
+    appliance.name = "Washing Machine Appliance Monitoring"
+    _finished(appliance, finished_at=10 ** 18)
+    title, body = _send(plugin, appliance, pushover, "socketReminder")
+    assert body == ("The washing machine has not started another cycle. "
+                    "Please switch its wall socket off.")
+
+
+@pytest.mark.parametrize("cost", [float("inf"), float("nan")])
+def test_an_absurd_cost_is_left_out_and_the_message_still_goes(plugin, appliance,
+                                                               pushover, cost):
+    appliance.name = "Washing Machine Appliance Monitoring"
+    _finished(appliance, cost=cost)
+    title, body = _send(plugin, appliance, pushover, "doorReady")
+    assert title == "Washing machine finished"
+    assert body == ("The washing machine has finished after 62 minutes and used "
+                    "about 1 kWh. The door is unlocking now.")
+
+
+@pytest.mark.parametrize("kwh", [float("inf"), float("nan")])
+def test_an_absurd_energy_figure_is_left_out(plugin, appliance, pushover, kwh):
+    appliance.name = "Washing Machine Appliance Monitoring"
+    _finished(appliance, kwh=kwh, cost=0.3)
+    _, body = _send(plugin, appliance, pushover, "doorReady")
+    assert body == ("The washing machine has finished after 62 minutes. "
+                    "The door is unlocking now.")
+
+
+def test_a_message_that_cannot_be_built_is_still_sent_plainly(plugin, plugin_mod,
+                                                              appliance, pushover,
+                                                              monkeypatch):
+    appliance.name = "Washing Machine Appliance Monitoring"
+    def _boom(dev, event_id):
+        raise RuntimeError("no")
+    monkeypatch.setattr(plugin_mod, "_build_message", _boom)
+    for event_id, expected in (
+            ("cycleStarted",   "The washing machine has started a cycle."),
+            ("doorReady",      "The washing machine has finished."),
+            ("socketReminder", "The washing machine has not started another cycle. "
+                               "Please switch its wall socket off.")):
+        title, body = _send(plugin, appliance, pushover, event_id)
+        assert body == expected
+        assert title

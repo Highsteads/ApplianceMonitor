@@ -20,6 +20,10 @@
 # finished, so two in one day no longer read the same. Default titles name the
 # appliance ("Washing machine finished"); a typed title still wins. The wording
 # is built by module-level _build_message and friends, ASCII in the source.
+# A worked-out name keeps a brand or model in capitals ("LG washer"), whole
+# pounds read without ".00", and a figure that is not a real number (or a
+# wording failure of any kind) is left out or falls back to a plain sentence
+# from _plain_message, so the message is still sent.
 #
 # v1.11.0 (27-09-2026): a power-meter fault now stays on the device until the
 # meter reads properly again. Every state write goes through _write_state,
@@ -240,6 +244,7 @@ except ImportError:
     pass
 
 import logging
+import math
 import os as _os
 import sys as _sys
 import time
@@ -430,14 +435,22 @@ def _friendly_name(dev):
     with trailing words such as "Appliance Monitoring" dropped.
     """
     typed = " ".join(str(dev.pluginProps.get("friendlyName") or "").split())
-    if typed.lower().startswith("the "):
+    if typed.lower() == "the":
+        typed = ""
+    elif typed.lower().startswith("the "):
         typed = typed[4:].strip()
     if typed:
         return typed
     words = str(getattr(dev, "name", "") or "").split()
     while words and words[-1].lower() in _NAME_NOISE_WORDS:
         words.pop()
-    return " ".join(words).lower() or "appliance"
+    # Lower-case word by word, but leave a brand or model alone: a word all
+    # in capitals ("LG", "AEG") or holding a digit ("T8") keeps its case.
+    return " ".join(w if _keeps_its_case(w) else w.lower() for w in words) or "appliance"
+
+
+def _keeps_its_case(word):
+    return (len(word) > 1 and word.isupper()) or any(c.isdigit() for c in word)
 
 
 def _plural(count, word):
@@ -466,18 +479,34 @@ def _say_kwh(kwh):
 
 
 def _say_money(gbp):
-    """0.354 -> "about 35p", 1.2 -> "about (pound sign)1.20"."""
-    pence = round(float(gbp) * 100)
+    """0.354 -> "about 35p", 1.2 -> "about (pound sign)1.20", 1.0 -> "(pound sign)1".
+
+    Returns None for a figure that is not a real number, so the caller leaves
+    the cost out rather than losing the whole message.
+    """
+    try:
+        pence = round(float(gbp) * 100)
+    except (TypeError, ValueError, OverflowError):
+        return None
     if pence < 1:
         return "less than 1p"
     if pence < 100:
         return f"about {pence}p"
+    if pence % 100 == 0:
+        return f"about \u00a3{pence // 100}"
     return f"about \u00a3{pence / 100:.2f}"
 
 
 def _say_time(epoch):
-    """A clock time as a person says it: "11:31am", "4pm"."""
-    when = datetime.fromtimestamp(int(epoch))
+    """A clock time as a person says it: "11:31am", "4pm".
+
+    Returns None when the figure is not a time the clock can show, so the
+    caller uses the sentence without a time.
+    """
+    try:
+        when = datetime.fromtimestamp(int(epoch))
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
     hour = when.hour % 12 or 12
     suffix = "am" if when.hour < 12 else "pm"
     if when.minute == 0:
@@ -503,21 +532,43 @@ def _build_message(dev, event_id):
         body = f"The {name} has finished"
         if minutes > 0:
             body += f" after {_say_minutes(minutes)}"
-        if kwh > 0:
+        if kwh > 0 and math.isfinite(kwh):
             body += f" and used {_say_kwh(kwh)}"
-            if cost > 0:
-                body += f", which is {_say_money(cost)} at the current rate"
+            said_cost = _say_money(cost) if cost > 0 else None
+            if said_cost:
+                body += f", which is {said_cost} at the current rate"
         return f"{label} finished", body + ". The door is unlocking now."
     if event_id == "socketReminder":
         finished_at = _i(dev.states.get("cycleFinishedAt"), 0)
-        if finished_at > 0:
-            body = (f"The {name} finished at {_say_time(finished_at)} and has not "
+        said_time   = _say_time(finished_at) if finished_at > 0 else None
+        if said_time:
+            body = (f"The {name} finished at {said_time} and has not "
                     f"started another cycle.")
         else:
             body = f"The {name} has not started another cycle."
         return (f"Switch off the {name} socket",
                 body + " Please switch its wall socket off.")
     return None
+
+
+def _plain_message(dev, event_id):
+    """(title, body) with no figures, for when _build_message itself fails.
+
+    A message that says less still beats one that is never sent: the caller
+    has already latched its "notified" flag by the time the wording is built.
+    """
+    try:
+        name = _friendly_name(dev)
+    except Exception:
+        name = "appliance"
+    label = name[:1].upper() + name[1:]
+    if event_id == "cycleStarted":
+        return f"{label} started", f"The {name} has started a cycle."
+    if event_id == "socketReminder":
+        return (f"Switch off the {name} socket",
+                f"The {name} has not started another cycle. "
+                f"Please switch its wall socket off.")
+    return f"{label} finished", f"The {name} has finished."
 
 
 # ============================================================
@@ -925,7 +976,13 @@ class Plugin(indigo.PluginBase):
         checkbox_key, title_key = cfg
         if not _as_bool(dev.pluginProps.get(checkbox_key), False):
             return
-        default_title, body = _build_message(dev, event_id)
+        try:
+            default_title, body = _build_message(dev, event_id)
+        except Exception:
+            self.logger.exception(
+                f"[{dev.name}] could not word the {event_id} message; "
+                f"sending it without figures")
+            default_title, body = _plain_message(dev, event_id)
         # Per-device override wins; empty/missing/whitespace falls back.
         title = (dev.pluginProps.get(title_key) or "").strip() or default_title
         self._send_pushover(dev, title, body)

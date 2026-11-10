@@ -141,7 +141,7 @@
                 <Label>Name used in messages:</Label>
             </Field>
             <Field id="label_friendlyName_info" type="label">
-                <Label>What the alerts call this appliance, as you would say it after "the": washing machine, tumble dryer, dishwasher. Leave blank and the plugin works it out from the device's name, dropping words such as "Appliance Monitor" from the end.</Label>
+                <Label>What the alerts call this appliance, as you would say it after "the": washing machine, tumble dryer, dishwasher. Leave blank and the plugin works it out from the device's name, dropping words such as "Appliance Monitor" from the end and keeping a make such as LG in capitals.</Label>
             </Field>
 
             <Field id="titlesHeader" type="label" fontColor="darkgray">
