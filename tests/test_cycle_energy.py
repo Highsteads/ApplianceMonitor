@@ -41,8 +41,8 @@ def test_live_bogus_reading_is_rejected(plugin, appliance, meter):
 def test_rejected_energy_never_becomes_money(plugin, appliance, meter, indigo_mod):
     """The whole point: a bad kWh must not reach a cost or a notification."""
     from conftest import FakeVariable
-    indigo_mod.variables["tracker_rate_today"] = FakeVariable("tracker_rate_today", "26.46")
-    appliance.pluginProps["rateVariableName"] = "tracker_rate_today"
+    indigo_mod.variables["electricity_rate_p"] = FakeVariable("electricity_rate_p", "26.46")
+    appliance.pluginProps["rateVariableName"] = "electricity_rate_p"
 
     states = _run_cycle(plugin, appliance, meter,
                         started_at=T0, finished_at=T0 + 180,

@@ -16,6 +16,8 @@
 # unlocked now.", because the alert goes out after the delay has passed and
 # "unlocking now" was no longer true. The rate-variable example in the device
 # dialog is a neutral name ("electricity_rate_p").
+# A whole-number setting holding "inf" now falls back like any other unreadable
+# value instead of raising (_i catches OverflowError).
 #
 # v1.12.0 (10-11-2026): every message the plugin sends is now a plain sentence.
 # "Washing Machine Appliance Monitoring: cycle complete after 62 min (dash) door
@@ -342,7 +344,9 @@ def _f(value, default):
 def _i(value, default):
     try:
         return int(float(value))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
+        # OverflowError: int(float("inf")). A field holding "inf" used to stop
+        # the dialog validating and fail every tick of a device that held it.
         return default
 
 

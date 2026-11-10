@@ -178,8 +178,8 @@ def test_an_unknown_rate_variable_is_refused(plugin, appliance):
 
 def test_a_real_rate_variable_is_accepted(plugin, appliance, indigo_mod):
     from conftest import FakeVariable
-    indigo_mod.variables["tracker_rate_today"] = FakeVariable("tracker_rate_today", "24.5")
-    ok, *_ = validate(plugin, rateVariableName="tracker_rate_today")
+    indigo_mod.variables["electricity_rate_p"] = FakeVariable("electricity_rate_p", "24.5")
+    ok, *_ = validate(plugin, rateVariableName="electricity_rate_p")
     assert ok
 
 
@@ -248,3 +248,20 @@ def test_one_bad_address_among_good_ones_is_named(plugin, appliance):
 def test_a_blank_recipient_list_is_fine(plugin, appliance):
     ok, *_ = validate(plugin, emailRecipients="")
     assert ok
+
+
+# --------------------------------------------------------------------------
+# A whole-number field holding "inf" (or 1e999) used to raise OverflowError,
+# which _i did not catch: the dialog could not be validated, and a device
+# already holding it failed every tick.
+# --------------------------------------------------------------------------
+
+@pytest.mark.parametrize("text", ["inf", "-inf", "1e999", "Infinity"])
+def test_an_infinite_number_falls_back_instead_of_raising(plugin_mod, text):
+    assert plugin_mod._i(text, 2) == 2
+
+
+def test_an_infinite_door_delay_is_refused_not_a_crash(plugin, appliance):
+    ok, _, errors = validate(plugin, doorDelayMinutes="inf")
+    assert not ok
+    assert "doorDelayMinutes" in errors

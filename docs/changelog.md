@@ -14,6 +14,7 @@ The finished message no longer talks about a door lock the appliance does not ha
 - The message mentions the door only when the appliance's **Door-ready delay** is above 0. Set the delay to 0 for a tumble dryer or anything else with no door lock, and the message says only that the cycle has finished, with its length, energy and cost as before.
 - Where it does mention the door it now says *The door should be unlocked now.* The alert goes out once the delay has passed, so *The door is unlocking now.* was no longer true by the time you read it.
 - The example beside **Rate variable (optional)** is now a neutral name, *electricity_rate_p*.
+- A whole-number setting that holds *inf* is now refused when you save, like any other value that is not a number. It used to stop the settings window from saving with an error in the Event Log.
 
 ## 1.12.0 — 10 November 2026
 
