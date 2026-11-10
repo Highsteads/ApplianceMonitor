@@ -23,15 +23,15 @@ A cycle that runs far too long does not send an alert of its own. It runs the **
 
 ## What they say
 
-Each alert has a title and a message. The message starts with the appliance's name as it appears in Indigo.
+Each alert has a title and a message, and both name the appliance. The name comes from **Name used in messages** in the appliance's settings. Type it as you would say it after "the", such as *washing machine*. If you leave it blank, the plugin works it out from the device's name in Indigo: it drops words such as "Appliance Monitor" from the end and writes the rest in small letters, so a device called *Washing Machine Appliance Monitoring* becomes *the washing machine*.
 
 | Alert | Title to start with | Message |
 |---|---|---|
-| Cycle start | Cycle started | *Washing Machine: cycle started.* |
-| Door ready | Cycle done | *Washing Machine: cycle complete after 58 min — door unlocking now. Used 0.84 kWh (~£0.20).* |
-| Socket reminder | Switch off socket | *Washing Machine: no new cycle started — please switch the wall socket off.* |
+| Cycle start | Washing machine started | *The washing machine has started a cycle.* |
+| Door ready | Washing machine finished | *The washing machine has finished after 58 minutes and used about 0.8 kWh, which is about 30p at the current rate. The door is unlocking now.* |
+| Socket reminder | Switch off the washing machine socket | *The washing machine finished at 11:31am and has not started another cycle. Please switch its wall socket off.* |
 
-The door-ready message ends with the energy used, and the cost when there is one. When the energy could not be measured, that part is left off.
+The door-ready message gives the energy used only when it could be measured, and the cost only when the appliance has a rate variable that held a sensible rate when the cycle ended. The cost is the energy used at that rate, so a house running on its own solar or battery may have paid less.
 
 You can give each appliance its own titles, such as "Wash done" or "Dryer done", with the three title settings. Leave a title blank to use the one shown above.
 

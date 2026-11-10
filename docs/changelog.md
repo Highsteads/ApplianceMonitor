@@ -7,6 +7,16 @@ nav_order: 10
 
 The newest version is at the top.
 
+## 1.12.0 — 10 November 2026
+
+The alerts now read as plain sentences. Where the door-ready message used to say *Washing Machine Appliance Monitoring: cycle complete after 62 min — door unlocking now. Used 0.99 kWh.*, it now says *The washing machine has finished after 62 minutes and used about 1 kWh. The door is unlocking now.*
+
+- A new setting, **Name used in messages**, says what the alerts call the appliance. Leave it blank and the plugin works the name out from the device's name in Indigo, dropping words such as "Appliance Monitor" from the end.
+- Minutes, units of electricity, money and clock times are written as you would say them. A figure that could not be measured is left out, and the cost appears only when the plugin had a rate to work it out from.
+- The socket reminder now says when the cycle finished, so two reminders on one day no longer read the same.
+- A title you leave blank now names the appliance, such as *Washing machine finished*. A title you have typed is used as before.
+- The test message uses the same name.
+
 ## 1.11.0 — 27 September 2026
 
 When the plugin cannot read an appliance's meter it shows the fault in red on the appliance, but that red could vanish while the fault was still there. Using **Reset Appliance to Idle** cleared it, and nothing put it back, so the device list and Device Health Monitor both went on looking as though all was well. The red now stays until the meter reads properly again, and nothing else clears it.

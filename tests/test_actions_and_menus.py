@@ -81,7 +81,8 @@ def test_the_test_message_goes_out_by_pushover(plugin, appliance, pushover):
     assert len(pushover.sent) == 1
     _, props = pushover.sent[0]
     assert "test" in props["msgBody"].lower()
-    assert appliance.name in props["msgBody"]
+    # the friendly name (v1.12.0): "Test Appliance" reads as "the test"
+    assert "for the test." in props["msgBody"]
 
 
 def test_the_test_message_does_not_touch_the_appliance_state(plugin, appliance, meter, pushover):

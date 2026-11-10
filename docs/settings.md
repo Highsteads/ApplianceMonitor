@@ -62,9 +62,10 @@ The starting names are the ones my Shelly Direct plugin uses. For another meter,
 | **Notify on cycle start** | Send an alert when a cycle starts. | Unticked |
 | **Notify on door ready** | Send an alert when the door is ready. | Ticked |
 | **Notify on socket reminder** | Send the reminder to switch the socket off. | Ticked |
-| **Cycle-started title** | The title of the cycle-start alert. Blank gives "Cycle started". | blank |
-| **Door-ready title** | The title of the door-ready alert. Blank gives "Cycle done". | blank |
-| **Socket-reminder title** | The title of the socket reminder. Blank gives "Switch off socket". | blank |
+| **Name used in messages** | What the alerts call the appliance, as you would say it after "the", such as washing machine. Blank works it out from the device's name. | blank |
+| **Cycle-started title** | The title of the cycle-start alert. Blank gives the name and "started", such as "Washing machine started". | blank |
+| **Door-ready title** | The title of the door-ready alert. Blank gives the name and "finished", such as "Washing machine finished". | blank |
+| **Socket-reminder title** | The title of the socket reminder. Blank gives "Switch off the washing machine socket", with your name. | blank |
 | **Pushover priority** | Pushover's own priority for the alert: No notification, Silent, Normal, High or Emergency. | Normal |
 | **Pushover sound** | The sound the phone makes: `vibrate` for a silent buzz, `pushover` for Pushover's usual tone, or any other Pushover sound name. | `vibrate` |
 | **Pushover user token (optional)** | A Pushover user key to send the alerts to instead of the person set up in the Pushover plugin. Leave it blank to use that person. | blank |

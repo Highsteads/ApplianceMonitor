@@ -5,9 +5,21 @@
 #              by a power-monitoring device (e.g. Shelly). Sends Pushover
 #              notifications directly and also fires three Indigo custom
 #              events: cycleStarted, doorReady, socketReminder.
-# Author:      CliveS & Claude Opus 5, Claude Opus 5.5
-# Date:        27-09-2026
-# Version:     1.11.0
+# Author:      CliveS & Claude Opus 5, Claude Opus 5.5, Claude Fable 5.2
+# Date:        10-11-2026
+# Version:     1.12.0
+#
+# v1.12.0 (10-11-2026): every message the plugin sends is now a plain sentence.
+# "Washing Machine Appliance Monitoring: cycle complete after 62 min (dash) door
+# unlocking now. Used 0.99 kWh." becomes "The washing machine has finished after
+# 62 minutes and used about 1 kWh. The door is unlocking now." New friendlyName
+# setting (blank = worked out from the device name, trailing "Appliance
+# Monitor(ing)" dropped). Minutes, kWh, money and clock times are said as a
+# person says them; unmeasured figures are left out; the cost is added only
+# when a rate was really available. The socket reminder says when the cycle
+# finished, so two in one day no longer read the same. Default titles name the
+# appliance ("Washing machine finished"); a typed title still wins. The wording
+# is built by module-level _build_message and friends, ASCII in the source.
 #
 # v1.11.0 (27-09-2026): a power-meter fault now stays on the device until the
 # meter reads properly again. Every state write goes through _write_state,
@@ -249,7 +261,7 @@ except ImportError:
 # ============================================================
 
 PLUGIN_ID       = "com.clives.indigoplugin.appliancemonitor"
-PLUGIN_VERSION  = "1.11.0"
+PLUGIN_VERSION  = "1.12.0"
 PUSHOVER_PLUGIN = "io.thechad.indigoplugin.pushover"
 TICK_SECONDS    = 20
 
@@ -397,6 +409,115 @@ def _mask_email(value):
         return "(address hidden)"
     local, _, domain = addr.partition("@")
     return f"{local[:1]}...@{domain}"
+
+
+# ------------------------------------------------------------
+# Message wording (v1.12.0). Everything the plugin sends is built here, as
+# sentences a person would say. Kept ASCII in the source: the pound sign is
+# written as an escape and there are no dashes.
+# ------------------------------------------------------------
+
+# Words dropped from the end of an Indigo device name to get the appliance's
+# everyday name: "Washing Machine Appliance Monitoring" -> "washing machine".
+_NAME_NOISE_WORDS = ("appliance", "monitor", "monitors", "monitoring")
+
+
+def _friendly_name(dev):
+    """The appliance's everyday name, as it reads after the word "the".
+
+    The friendlyName setting wins and keeps its capitals ("Bosch dishwasher").
+    Left blank, the name is worked out from the Indigo device name, lower-cased,
+    with trailing words such as "Appliance Monitoring" dropped.
+    """
+    typed = " ".join(str(dev.pluginProps.get("friendlyName") or "").split())
+    if typed.lower().startswith("the "):
+        typed = typed[4:].strip()
+    if typed:
+        return typed
+    words = str(getattr(dev, "name", "") or "").split()
+    while words and words[-1].lower() in _NAME_NOISE_WORDS:
+        words.pop()
+    return " ".join(words).lower() or "appliance"
+
+
+def _plural(count, word):
+    return f"{count} {word}" if count == 1 else f"{count} {word}s"
+
+
+def _say_minutes(minutes):
+    """62 -> "62 minutes", 165 -> "2 hours and 45 minutes"."""
+    minutes = int(minutes)
+    if minutes < 100:
+        return _plural(minutes, "minute")
+    hours, rest = divmod(minutes, 60)
+    if rest == 0:
+        return _plural(hours, "hour")
+    return f"{_plural(hours, 'hour')} and {_plural(rest, 'minute')}"
+
+
+def _say_kwh(kwh):
+    """0.99 -> "about 1 kWh", 0.837 -> "about 0.8 kWh". Never a trailing ".0"."""
+    kwh = float(kwh)
+    if kwh < 0.05:
+        return "less than 0.1 kWh"
+    if kwh >= 10:
+        return f"about {kwh:.0f} kWh"
+    return f"about {f'{kwh:.1f}'.removesuffix('.0')} kWh"
+
+
+def _say_money(gbp):
+    """0.354 -> "about 35p", 1.2 -> "about (pound sign)1.20"."""
+    pence = round(float(gbp) * 100)
+    if pence < 1:
+        return "less than 1p"
+    if pence < 100:
+        return f"about {pence}p"
+    return f"about \u00a3{pence / 100:.2f}"
+
+
+def _say_time(epoch):
+    """A clock time as a person says it: "11:31am", "4pm"."""
+    when = datetime.fromtimestamp(int(epoch))
+    hour = when.hour % 12 or 12
+    suffix = "am" if when.hour < 12 else "pm"
+    if when.minute == 0:
+        return f"{hour}{suffix}"
+    return f"{hour}:{when.minute:02d}{suffix}"
+
+
+def _build_message(dev, event_id):
+    """Return (default title, body) for one of the three alerts, or None.
+
+    The body is one or two full sentences. A figure appears only when it was
+    measured: no "0 minutes", no "0 kWh", and a cost only when a rate was
+    really available when the cycle ended.
+    """
+    name  = _friendly_name(dev)
+    label = name[:1].upper() + name[1:]
+    if event_id == "cycleStarted":
+        return f"{label} started", f"The {name} has started a cycle."
+    if event_id == "doorReady":
+        minutes = _i(dev.states.get("lastCycleMinutes"), 0)
+        kwh     = _f(dev.states.get("lastCycleEnergyKwh"), 0.0)
+        cost    = _f(dev.states.get("lastCycleCostGbp"), 0.0)
+        body = f"The {name} has finished"
+        if minutes > 0:
+            body += f" after {_say_minutes(minutes)}"
+        if kwh > 0:
+            body += f" and used {_say_kwh(kwh)}"
+            if cost > 0:
+                body += f", which is {_say_money(cost)} at the current rate"
+        return f"{label} finished", body + ". The door is unlocking now."
+    if event_id == "socketReminder":
+        finished_at = _i(dev.states.get("cycleFinishedAt"), 0)
+        if finished_at > 0:
+            body = (f"The {name} finished at {_say_time(finished_at)} and has not "
+                    f"started another cycle.")
+        else:
+            body = f"The {name} has not started another cycle."
+        return (f"Switch off the {name} socket",
+                body + " Please switch its wall socket off.")
+    return None
 
 
 # ============================================================
@@ -785,23 +906,13 @@ class Plugin(indigo.PluginBase):
                     f"[{dev.name}] email send to {_mask_email(addr)} failed")
         return delivered
 
-    # Per-event notification config:
-    #   checkbox_key   — pluginProps key that gates sending
-    #   title_key      — pluginProps key holding a per-device title override
-    #                    (empty/missing → use default_title below)
-    #   default_title  — appliance-agnostic default (so a Tumble Dryer doesn't
-    #                    Pushover "Wash done")
-    #   body_template  — supports {name}, {minutes}, {peakW}, {kwh}
+    # Per-event notification settings: the pluginProps key that gates sending,
+    # and the key holding a per-device title. The default title and the body
+    # come from _build_message, worded for the appliance by name.
     _NOTIFY_CONFIG = {
-        "cycleStarted":   ("notifyCycleStarted",   "titleCycleStarted",
-                           "Cycle started",
-                           "{name}: cycle started."),
-        "doorReady":      ("notifyDoorReady",      "titleDoorReady",
-                           "Cycle done",
-                           "{name}: cycle complete after {minutes} min — door unlocking now."),
-        "socketReminder": ("notifySocketReminder", "titleSocketReminder",
-                           "Switch off socket",
-                           "{name}: no new cycle started — please switch the wall socket off."),
+        "cycleStarted":   ("notifyCycleStarted",   "titleCycleStarted"),
+        "doorReady":      ("notifyDoorReady",      "titleDoorReady"),
+        "socketReminder": ("notifySocketReminder", "titleSocketReminder"),
     }
 
     def _notify(self, dev, event_id):
@@ -811,25 +922,12 @@ class Plugin(indigo.PluginBase):
         cfg = self._NOTIFY_CONFIG.get(event_id)
         if not cfg:
             return
-        checkbox_key, title_key, default_title, body_template = cfg
+        checkbox_key, title_key = cfg
         if not _as_bool(dev.pluginProps.get(checkbox_key), False):
             return
+        default_title, body = _build_message(dev, event_id)
         # Per-device override wins; empty/missing/whitespace falls back.
         title = (dev.pluginProps.get(title_key) or "").strip() or default_title
-        body = body_template.format(
-            name    = dev.name,
-            minutes = _i(dev.states.get("lastCycleMinutes"), 0),
-            peakW   = _f(dev.states.get("lastCyclePeakWatts"), 0.0),
-            kwh     = _f(dev.states.get("lastCycleEnergyKwh"), 0.0),
-        )
-        # Cycle-done notifications carry the cost when one was measured.
-        if event_id == "doorReady":
-            kwh  = _f(dev.states.get("lastCycleEnergyKwh"), 0.0)
-            cost = _f(dev.states.get("lastCycleCostGbp"), 0.0)
-            if cost > 0:
-                body += f" Used {kwh:.2f} kWh (~£{cost:.2f})."
-            elif kwh > 0:
-                body += f" Used {kwh:.2f} kWh."
         self._send_pushover(dev, title, body)
         self._send_email(dev, title, body)
 
@@ -1407,12 +1505,13 @@ class Plugin(indigo.PluginBase):
         if dev is None:
             return
         title = "Appliance Monitor test"
-        body  = (f"{dev.name}: this is a test message from Appliance Monitor. "
-                 f"If you can read it, this appliance's notifications are working.")
+        body  = (f"This is a test message from Appliance Monitor for the "
+                 f"{_friendly_name(dev)}. If you can read it, its notifications "
+                 f"are working.")
         sent_p = self._send_pushover(dev, title, body)
         sent_e = self._send_email(dev, title, body)
         email_off = not _as_bool(dev.pluginProps.get("emailEnabled", True), True)
-        log(f"{dev.name}: test notification — Pushover delivered to {sent_p} recipient(s), "
+        log(f"{dev.name}: test notification sent. Pushover delivered to {sent_p} recipient(s), "
             f"email delivered to {sent_e} recipient(s)"
             + (" (email is switched off for this appliance)" if email_off else ""))
 

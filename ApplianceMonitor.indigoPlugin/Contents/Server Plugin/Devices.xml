@@ -137,23 +137,30 @@
                 <Label>Notify on socket reminder:</Label>
             </Field>
 
+            <Field id="friendlyName" type="textfield" defaultValue="">
+                <Label>Name used in messages:</Label>
+            </Field>
+            <Field id="label_friendlyName_info" type="label">
+                <Label>What the alerts call this appliance, as you would say it after "the": washing machine, tumble dryer, dishwasher. Leave blank and the plugin works it out from the device's name, dropping words such as "Appliance Monitor" from the end.</Label>
+            </Field>
+
             <Field id="titlesHeader" type="label" fontColor="darkgray">
-                <Label>Per-device Pushover titles (leave blank for the appliance-agnostic default shown):</Label>
+                <Label>Per-device titles (leave blank for the default, which names the appliance):</Label>
             </Field>
 
             <Field id="titleCycleStarted" type="textfield" defaultValue="">
                 <Label>Cycle-started title:</Label>
-                <Description>Default if blank: "Cycle started". Examples: "Wash started", "Dryer started", "Dishwasher started".</Description>
+                <Description>Blank gives the name and "started", such as "Washing machine started".</Description>
             </Field>
 
             <Field id="titleDoorReady" type="textfield" defaultValue="">
                 <Label>Door-ready title:</Label>
-                <Description>Default if blank: "Cycle done". Examples: "Wash done", "Dryer done", "Dishwasher done".</Description>
+                <Description>Blank gives the name and "finished", such as "Washing machine finished".</Description>
             </Field>
 
             <Field id="titleSocketReminder" type="textfield" defaultValue="">
                 <Label>Socket-reminder title:</Label>
-                <Description>Default if blank: "Switch off socket".</Description>
+                <Description>Blank gives "Switch off the washing machine socket", with your name.</Description>
             </Field>
 
             <Field id="pushoverPriority" type="menu" defaultValue="0">
