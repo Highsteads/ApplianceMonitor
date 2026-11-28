@@ -2,7 +2,7 @@
 
 **Know when the washing is done, from the power the machine draws.**
 
-**Version:** 1.12.1 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later, and a plug or meter that reports watts
+**Version:** 1.13.0 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later, and a plug or meter that reports watts
 
 **[Read the full guide](https://highsteads.github.io/ApplianceMonitor/)** — setting up, what everything means, and what to do when something goes wrong.
 
@@ -40,6 +40,8 @@ Any Indigo device that reports an appliance's power in watts. I use Shelly plugs
 The [full guide](https://highsteads.github.io/ApplianceMonitor/) goes through each step, explains every setting, and shows how to tune the thresholds for other appliances.
 
 ## What's new
+
+**v1.13.0** — A cycle can now be priced at what the house's energy cost while it ran, so a wash run on battery energy bought in a cheap window is priced at that, and solar is free. It needs an energy manager that publishes running totals of the house's energy and its cost, such as SigenEnergyManager 5.149.0. Without them nothing changes.
 
 **v1.12.1** — The finished message mentions the door only for an appliance with a door-ready delay above 0, and now says *The door should be unlocked now.*, which is true when the alert arrives. With a delay of 0 it says only that the cycle has finished.
 

@@ -44,6 +44,16 @@
                 <Label>Name of an Indigo variable holding your electricity import rate in pence per kWh (e.g. "electricity_rate_p"). When set, every finished cycle gets a cost: cycle kWh times the rate at cycle end. Leave blank to skip costing.</Label>
             </Field>
 
+            <Field id="houseKwhVariableName" type="textfield" defaultValue="">
+                <Label>House energy total variable (optional):</Label>
+            </Field>
+            <Field id="houseCostVariableName" type="textfield" defaultValue="">
+                <Label>House energy cost variable (optional):</Label>
+            </Field>
+            <Field id="label_houseCost_info" type="label">
+                <Label>For a house with a battery or solar. Name two Indigo variables an energy manager keeps as running totals of the house's energy in kWh and what it cost in pounds (SigenEnergyManager publishes "house_energy_kwh_total" and "house_energy_cost_gbp_total"). Each cycle is then priced at what the house's energy cost while it ran: battery energy at what charging it cost, solar free. If either cannot be read, the rate variable above is used. Leave both blank to use the rate variable only.</Label>
+            </Field>
+
             <Field id="separator1" type="separator"/>
 
             <Field id="runThresholdWatts" type="textfield" defaultValue="5.0">
@@ -265,6 +275,21 @@
                 <ValueType>Number</ValueType>
                 <TriggerLabel>Last cycle rate changes</TriggerLabel>
                 <ControlPageLabel>Last Cycle Rate (p/kWh)</ControlPageLabel>
+            </State>
+            <State id="lastCycleRateBasis">
+                <ValueType>String</ValueType>
+                <TriggerLabel>Last cycle pricing basis changes</TriggerLabel>
+                <ControlPageLabel>Last Cycle Priced By</ControlPageLabel>
+            </State>
+            <State id="cycleHouseKwhStart">
+                <ValueType>Number</ValueType>
+                <TriggerLabel>Running cycle house energy baseline changes</TriggerLabel>
+                <ControlPageLabel>This Cycle House Energy Baseline (kWh)</ControlPageLabel>
+            </State>
+            <State id="cycleHouseCostStart">
+                <ValueType>Number</ValueType>
+                <TriggerLabel>Running cycle house cost baseline changes</TriggerLabel>
+                <ControlPageLabel>This Cycle House Cost Baseline (GBP)</ControlPageLabel>
             </State>
             <!-- In-flight cycle metrics. Held as states as well as in memory so
                  they survive a plugin restart part-way through a cycle. -->

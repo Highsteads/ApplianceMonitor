@@ -6,8 +6,20 @@
 #              notifications directly and also fires three Indigo custom
 #              events: cycleStarted, doorReady, socketReminder.
 # Author:      CliveS & Claude Opus 5, Claude Opus 5.5, Claude Fable 5.2
-# Date:        10-11-2026
-# Version:     1.12.1
+# Date:        28-11-2026
+# Version:     1.13.0
+#
+# v1.13.0 (28-11-2026): a cycle can be priced at what the house's energy cost
+# while it ran. Two new optional settings name the running totals an energy
+# manager publishes (SigenEnergyManager 5.149.0: house_energy_kwh_total and
+# house_energy_cost_gbp_total); they are read at cycle start and end, and the
+# rate is the change in pounds over the change in kWh, so battery energy is
+# priced at what charging it cost and solar is free. Checked before use (the
+# house must have used at least half what the appliance did, no more than
+# 25 kW worth, totals never falling, 0-200p); otherwise the rate variable is
+# used as before. New states lastCycleRateBasis, cycleHouseKwhStart and
+# cycleHouseCostStart. Found 28-11-2026: a 1.098 kWh wash on battery energy
+# bought at 15.47p was priced at the 25.63p grid rate.
 #
 # v1.12.1 (10-11-2026): the finished-cycle message mentions the door only for
 # an appliance with a door lock, which is one whose door-ready delay is above
@@ -276,7 +288,7 @@ except ImportError:
 # ============================================================
 
 PLUGIN_ID       = "com.clives.indigoplugin.appliancemonitor"
-PLUGIN_VERSION  = "1.12.1"
+PLUGIN_VERSION  = "1.13.0"
 PUSHOVER_PLUGIN = "io.thechad.indigoplugin.pushover"
 TICK_SECONDS    = 20
 
@@ -297,6 +309,10 @@ MAX_CYCLE_KWH          = 20.0
 # Import-rate sanity band in pence/kWh. Outside this the variable almost
 # certainly holds something other than pence — pounds, a typo, a sentinel.
 MIN_RATE_P             = 0.5
+# House energy cost (1.13.0). A house on a 100 A supply cannot use more than
+# about 23 kW, so a change in the house's kWh total larger than this over the
+# cycle means the starting figure was not a real reading.
+MAX_HOUSE_KW           = 25.0
 MAX_RATE_P             = 200.0
 # Consecutive above-threshold ticks before a cycle is declared, so a single
 # stray reading cannot invent one.
@@ -509,6 +525,15 @@ def _say_money(gbp):
     return f"about \u00a3{pence / 100:.2f}"
 
 
+def _say_pence(rate_p):
+    """15.47 -> "15p", 0.4 -> "less than 1p"."""
+    try:
+        pence = round(float(rate_p))
+    except (TypeError, ValueError, OverflowError):
+        return "an unknown price"
+    return "less than 1p" if pence < 1 else f"{pence}p"
+
+
 def _say_time(epoch):
     """A clock time as a person says it: "11:31am", "4pm".
 
@@ -539,6 +564,57 @@ def _has_door_lock(dev):
         return False
 
 
+def _read_house_totals(dev):
+    """(house kWh total, house cost total in pounds) from the two variables
+    named in the device's settings, or None.
+
+    An energy manager that keeps a running record of what the house's energy
+    cost (SigenEnergyManager publishes house_energy_kwh_total and
+    house_energy_cost_gbp_total) lets a cycle be priced at what its energy
+    really cost: battery energy at what charging it cost, solar free, grid at
+    the rate in force. None when either name is blank, missing or not a
+    number, so the caller falls back to the plain import rate.
+    """
+    kwh_name  = (dev.pluginProps.get("houseKwhVariableName") or "").strip()
+    cost_name = (dev.pluginProps.get("houseCostVariableName") or "").strip()
+    if not kwh_name or not cost_name:
+        return None
+    try:
+        kwh = float(indigo.variables[kwh_name].value)
+        gbp = float(indigo.variables[cost_name].value)
+    except Exception:
+        return None
+    if not (math.isfinite(kwh) and math.isfinite(gbp)) or kwh < 0 or gbp < 0:
+        return None
+    return kwh, gbp
+
+
+def _house_cycle_rate(start, end, kwh_used, minutes):
+    """Pence per kWh the house's energy cost between two readings of its
+    totals, or (None, reason) when the readings cannot be trusted.
+
+    Returns (rate_p, None) or (None, reason).
+    """
+    if start is None:
+        return None, "no reading of the house's energy totals when the cycle started"
+    if end is None:
+        return None, "the house's energy totals could not be read when the cycle ended"
+    d_kwh = end[0] - start[0]
+    d_gbp = end[1] - start[1]
+    hours = max(minutes, 1) / 60.0
+    if d_kwh < 0 or d_gbp < 0:
+        return None, "the house's energy totals went down during the cycle"
+    if d_kwh < max(0.05, 0.5 * kwh_used):
+        return None, (f"the house's energy total rose only {d_kwh:.3f} kWh while the "
+                      f"appliance used {kwh_used:.3f} kWh")
+    if d_kwh > max(1.0, MAX_HOUSE_KW * hours):
+        return None, "the house's energy total rose by more than the house can use"
+    rate_p = d_gbp * 100.0 / d_kwh
+    if not (0.0 <= rate_p <= MAX_RATE_P):
+        return None, f"the house's energy worked out at {rate_p:.1f}p a kWh"
+    return rate_p, None
+
+
 def _build_message(dev, event_id):
     """Return (default title, body) for one of the three alerts, or None.
 
@@ -559,8 +635,16 @@ def _build_message(dev, event_id):
             body += f" after {_say_minutes(minutes)}"
         if kwh > 0 and math.isfinite(kwh):
             body += f" and used {_say_kwh(kwh)}"
-            said_cost = _say_money(cost) if cost > 0 else None
-            if said_cost:
+            basis     = dev.states.get("lastCycleRateBasis") or ""
+            rate_p    = _f(dev.states.get("lastCycleRateP"), 0.0)
+            said_cost = _say_money(cost) if (cost > 0 or basis == "house") else None
+            if said_cost and basis == "house":
+                if cost <= 0:
+                    body += ", all of it from solar, so it cost nothing"
+                else:
+                    body += (f", which cost {said_cost} at what the house's energy "
+                             f"cost during the cycle ({_say_pence(rate_p)} a kWh)")
+            elif said_cost:
                 body += f", which is {said_cost} at the current rate"
         body += "."
         # Sent once the door-ready delay has passed, so the lock has had its
@@ -1356,6 +1440,14 @@ class Plugin(indigo.PluginBase):
             uiValue=(f"{kwh_start:.3f} kWh" if kwh_start is not None else "n/a"),
         )
 
+        house = _read_house_totals(dev)
+        _write_state(dev, "cycleHouseKwhStart",
+                     value=(round(house[0], 4) if house else -1.0),
+                     uiValue=(f"{house[0]:.3f} kWh" if house else "n/a"))
+        _write_state(dev, "cycleHouseCostStart",
+                     value=(round(house[1], 5) if house else -1.0),
+                     uiValue=(f"\u00a3{house[1]:.2f}" if house else "n/a"))
+
         _write_state(dev, "cycleState",      value="running")
         _write_state(dev, "cycleStartedAt",  value=now)
         _write_state(dev, "lowSince",        value=0)
@@ -1490,9 +1582,30 @@ class Plugin(indigo.PluginBase):
                 f"[{dev.name}] no rate variable set for this appliance, so the cycle "
                 f"cost is not worked out. Set one in the appliance's settings to see it."
             )
+        # House energy cost (1.13.0): where the device names the two totals an
+        # energy manager publishes, price the cycle at what the house's energy
+        # cost while it ran (battery energy at what charging it cost, solar
+        # free), and fall back to the import rate above when that cannot be
+        # trusted. Measured on 28-11-2026: a wash run on battery energy bought
+        # at 15.5p was priced at the 25.6p grid rate.
+        basis = "rate" if rate_p > 0 else ""
+        if kwh_known and kwh_used > 0 and (dev.pluginProps.get("houseKwhVariableName") or "").strip():
+            k0 = _f(dev.states.get("cycleHouseKwhStart"), -1.0)
+            c0 = _f(dev.states.get("cycleHouseCostStart"), -1.0)
+            start = (k0, c0) if k0 >= 0 and c0 >= 0 else None
+            house_rate, why = _house_cycle_rate(start, _read_house_totals(dev),
+                                                kwh_used, minutes if duration_known else 0)
+            if house_rate is not None:
+                rate_p, basis = house_rate, "house"
+            else:
+                self.logger.info(
+                    f"[{dev.name}] cycle priced at the import rate instead of the "
+                    f"house's energy cost: {why}.")
         cost_gbp = kwh_used * rate_p / 100.0 if rate_p > 0 else 0.0
+        _write_state(dev, "lastCycleRateBasis", value=basis,
+                     uiValue={"house": "house energy cost", "rate": "import rate"}.get(basis, "—"))
         _write_state(dev, "lastCycleCostGbp", value=round(cost_gbp, 3),
-                     uiValue=(f"£{cost_gbp:.2f}" if cost_gbp > 0 else "—"))
+                     uiValue=(f"£{cost_gbp:.2f}" if (cost_gbp > 0 or basis == "house") else "—"))
         _write_state(dev, "lastCycleRateP", value=round(rate_p, 2),
                      uiValue=(f"{rate_p:.2f} p/kWh" if rate_p > 0 else "—"))
 
@@ -1503,7 +1616,10 @@ class Plugin(indigo.PluginBase):
         self._clear_cycle_metrics(dev)
 
         if kwh_known:
-            cost_txt = f", ~£{cost_gbp:.2f} @ {rate_p:.1f}p" if cost_gbp > 0 else ""
+            if basis == "house":
+                cost_txt = f", ~£{cost_gbp:.2f} @ {rate_p:.1f}p house energy cost"
+            else:
+                cost_txt = f", ~£{cost_gbp:.2f} @ {rate_p:.1f}p" if cost_gbp > 0 else ""
             log(f"{dev.name}: cycle ended (duration {minutes} min, "
                 f"peak {peak_w:.0f} W, used {kwh_used:.3f} kWh{cost_txt})")
         else:
@@ -1519,6 +1635,8 @@ class Plugin(indigo.PluginBase):
         self.runtime[dev.id] = {"peak": 0.0, "kwh_start": None, "above": 0}
         _write_state(dev, "cyclePeakWatts", value=0.0, uiValue="0 W")
         _write_state(dev, "cycleKwhStart",  value=-1.0, uiValue="n/a")
+        _write_state(dev, "cycleHouseKwhStart",  value=-1.0, uiValue="n/a")
+        _write_state(dev, "cycleHouseCostStart", value=-1.0, uiValue="n/a")
 
     def _reset_to_idle(self, dev):
         _write_state(dev, "cycleState",     value="idle")

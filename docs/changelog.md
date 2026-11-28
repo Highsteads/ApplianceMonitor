@@ -7,6 +7,15 @@ nav_order: 10
 
 The newest version is at the top.
 
+## 1.13.0 — 28 November 2026
+
+A cycle can now be priced at what the house's energy cost while it ran, not only at the grid price when it ended.
+
+- Two new optional settings, **House energy total variable** and **House energy cost variable**, name the running totals an energy manager keeps of the energy the house has used and what it cost. SigenEnergyManager 5.149.0 publishes them as *house_energy_kwh_total* and *house_energy_cost_gbp_total*.
+- With both set, a cycle's price is what the house's energy cost between its start and end: battery energy at what charging the battery cost, solar at nothing, the grid at its price. The finished message says so, for example *which cost about 17p at what the house's energy cost during the cycle (15p a kWh)*, and a cycle run wholly on solar says it cost nothing.
+- If the totals cannot be read or do not make sense, the cycle is priced at the **Rate variable** as before, and the Event Log says why.
+- A new state, **Last Cycle Priced By**, says which price was used.
+
 ## 1.12.1 — 10 November 2026
 
 The finished message no longer talks about a door lock the appliance does not have.

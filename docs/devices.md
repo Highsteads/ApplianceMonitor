@@ -45,10 +45,11 @@ The three times marked **(epoch)** are stored as a count of seconds since 1 Janu
 | **Last Cycle (min)** | How long the last cycle ran, in minutes, from its start to the moment the power stopped. |
 | **Last Cycle Peak (W)** | Its highest power draw. |
 | **Last Cycle Energy (kWh)** | The energy it used. It shows **n/a** when the plugin could not measure it — the meter has no energy count, the count reset part-way through, or the figure was impossible. |
-| **Last Cycle Cost (GBP)** | What it cost, in pounds: the energy used times your electricity price at the end of the cycle. It shows **—** when there is no cost to show. |
+| **Last Cycle Cost (GBP)** | What it cost, in pounds: the energy used times the price below. It shows **—** when there is no cost to show. |
 | **Last Cycle Rate (p/kWh)** | The price, in pence per kWh, used to work out that cost. |
+| **Last Cycle Priced By** | *house energy cost* when the cycle was priced at what the house's energy cost while it ran (the two **House energy** settings), or *import rate* when it used the rate variable. |
 
-The cost is worked out at your import price, so if you have solar panels or a battery some of that energy may have cost you nothing.
+With only a rate variable set, the cost is worked out at your import price, so if you have solar panels or a battery some of that energy may have cost you nothing. The two **House energy** settings fix that.
 
 ### Alert flags
 
