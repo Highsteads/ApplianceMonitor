@@ -5,12 +5,10 @@
 # Date:        10-12-2026
 # Version:     1.0
 #
-# CYCLE_A and CYCLE_B come from the SQL Logger history of the washing machine's
-# Shelly plug (device 1220479210, field powerwatts) for two 63-minute washes on
-# 07-12-2026, starting 11:24 and 13:54. They are hand-averaged to one value per
-# minute, so they are close to the recording and not an exact copy. Both show the
-# same shape: a few quiet minutes, a heater at about 1.8 kW for 30 to 35
-# minutes, then 25 minutes of drum turning, rinsing and spinning at 0 to 400 W.
+# CYCLE_A and CYCLE_B come from a washing machine plug's recorded power history:
+# two 63-minute washes, hand-averaged to one value per minute, so they are close
+# to the recording and not an exact copy. Both show the same shape: a few quiet minutes, a heater at about 1.8 kW for
+# 30 to 35 minutes, then 25 minutes of drum turning, rinsing and spinning at 0 to 400 W.
 # That is the real-data check that two runs of one programme look alike.
 #
 # QUICK is NOT a recording. It is invented, to give a clearly different, much

@@ -139,10 +139,7 @@
 
             <Field id="doorSensorDeviceId" type="menu" defaultValue="0">
                 <Label>Door sensor (optional):</Label>
-                <List>
-                    <Option value="0">- none -</Option>
-                </List>
-                <List class="indigo.devices"/>
+                <List class="self" method="doorSensorMenuList" dynamicReload="true"/>
             </Field>
             <Field id="doorSensorStateKey" type="textfield" defaultValue="onOffState">
                 <Label>Door sensor state name:</Label>

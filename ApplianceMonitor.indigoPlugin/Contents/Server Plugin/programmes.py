@@ -24,6 +24,7 @@
 #    programme begins by filling the drum.
 
 import json
+import math
 import os
 
 BIN_SECONDS          = 60
@@ -145,6 +146,72 @@ def length_fits(minutes, programme):
 # ------------------------------------------------------------
 # The store
 # ------------------------------------------------------------
+
+def _num(value, minimum=None):
+    """A finite float, or None when value is not a usable number (a bool is not)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    value = float(value)
+    if not math.isfinite(value) or (minimum is not None and value < minimum):
+        return None
+    return value
+
+
+def clean_programme(prog):
+    """A sound copy of a stored programme, or None when any field is malformed."""
+    if not isinstance(prog, dict):
+        return None
+    pid, count = prog.get("id"), prog.get("count")
+    if isinstance(pid, bool) or not isinstance(pid, int):
+        return None
+    if isinstance(count, bool) or not isinstance(count, int) or count < 1:
+        return None
+    minutes = _num(prog.get("minutes"))
+    if minutes is None or minutes <= 0:
+        return None
+    name = prog.get("name")
+    if not isinstance(name, str) or not name.strip():
+        return None
+    profile = prog.get("profile")
+    if not isinstance(profile, list) or not profile or len(profile) > MAX_BINS:
+        return None
+    clean_profile = []
+    for v in profile:
+        v = _num(v, 0.0)
+        if v is None:
+            return None
+        clean_profile.append(v)
+    kwh = _num(prog.get("kwh", 0.0), 0.0)
+    kwh_n = prog.get("kwh_n", 0)
+    if kwh is None or isinstance(kwh_n, bool) or not isinstance(kwh_n, int) or kwh_n < 0:
+        return None
+    return {"id": pid, "name": name, "count": count, "minutes": minutes,
+            "kwh": kwh, "kwh_n": kwh_n, "profile": clean_profile}
+
+
+def clean_store(store):
+    """Check a store read from the file. Returns (store, dropped).
+
+    A programme with a missing or malformed field is dropped and counted, so one
+    bad entry cannot stop the rest, or the appliance, from working. A store that
+    is not a dict with a programme list raises ValueError.
+    """
+    if not isinstance(store, dict) or not isinstance(store.get("programmes"), list):
+        raise ValueError("no programme list")
+    good, dropped, seen = [], 0, set()
+    for prog in store["programmes"]:
+        fixed = clean_programme(prog)
+        if fixed is None or fixed["id"] in seen:
+            dropped += 1
+            continue
+        seen.add(fixed["id"])
+        good.append(fixed)
+    next_id = store.get("next_id")
+    floor = max([p["id"] for p in good], default=0) + 1
+    if isinstance(next_id, bool) or not isinstance(next_id, int) or next_id < floor:
+        next_id = floor
+    return {"version": FILE_VERSION, "next_id": next_id, "programmes": good}, dropped
+
 
 def new_store():
     return {"version": FILE_VERSION, "next_id": 1, "programmes": []}

@@ -704,7 +704,7 @@ def _build_message(dev, event_id):
         kwh     = _f(dev.states.get("lastCycleEnergyKwh"), 0.0)
         cost    = _f(dev.states.get("lastCycleCostGbp"), 0.0)
         body = f"The {name} has finished"
-        programme = (dev.states.get("lastCycleProgramme") or "").strip()
+        programme = (dev.states.get("lastCycleProgramme") or "").strip() if _learning_on(dev) else ""
         if programme:
             body += f" {_programme_phrase(programme)}"
         if minutes > 0:
@@ -887,7 +887,21 @@ class Plugin(indigo.PluginBase):
                 f"{'recovered' if stored_base >= 0 else 'unavailable — this cycle will not report energy'})"
             )
 
-        self._start_programme_and_door(dev)
+        self._learning_guard(dev, "start-up", self._start_programme_and_door, dev)
+
+    def deviceDeleted(self, dev):
+        """Forget a deleted appliance's learned programmes, so the file does not keep them."""
+        try:
+            self._prog(dev.id)          # makes sure the file has been read first
+            if self.prog_data.pop(dev.id, None) is not None:
+                self._save_programmes()
+        except Exception:
+            self.logger.exception(f"[{dev.name}] could not remove its learned programmes")
+        self.trace.pop(dev.id, None)
+        try:
+            super().deviceDeleted(dev)
+        except AttributeError:
+            pass
 
     def deviceStopComm(self, dev):
         self.devices.pop(dev.id, None)
@@ -1261,9 +1275,11 @@ class Plugin(indigo.PluginBase):
                 self.logger.warning(f"Learned programmes: {problem}")
             for key, entry in data.items():
                 try:
-                    store = entry["store"]
-                    if not isinstance(store.get("programmes"), list):
-                        raise ValueError("no programme list")
+                    store, dropped = programmes.clean_store(entry["store"])
+                    if dropped:
+                        self.logger.warning(
+                            f"Learned programmes for device {key}: {dropped} damaged "
+                            f"programme(s) were dropped; the rest were kept.")
                     self.prog_data[int(key)] = {"store": store, "inflight": entry.get("inflight")}
                 except Exception:
                     self.logger.warning(f"Learned programmes for device {key} were damaged "
@@ -1281,6 +1297,23 @@ class Plugin(indigo.PluginBase):
                 {str(k): v for k, v in self.prog_data.items()})
         except Exception:
             self.logger.exception("could not save the learned programmes")
+
+    def _learning_guard(self, dev, what, fn, *args):
+        """Run a learning step so a fault in it never stops cycle detection.
+
+        The first fault of each kind for an appliance is logged with its trace;
+        repeats are silent, so a standing fault does not fill the log every tick.
+        """
+        try:
+            return fn(*args)
+        except Exception:
+            key = (dev.id, "fault-" + what)
+            if key not in self.noted:
+                self.noted.add(key)
+                self.logger.exception(
+                    f"[{dev.name}] programme learning failed ({what}); cycle detection "
+                    f"carries on without it. Further faults of this kind are not logged.")
+            return None
 
     def _note_unproven(self, dev, feature, text):
         """One INFO line the first time an unproven feature runs on an appliance."""
@@ -1683,7 +1716,7 @@ class Plugin(indigo.PluginBase):
 
         elif state == "running":
             self._track_peak(dev, watts)
-            self._trace_sample(dev, now, watts)
+            self._learning_guard(dev, "trace", self._trace_sample, dev, now, watts)
             self._check_cycle_overrun(dev, now, max_cycle_s)
             if watts < idle_w:
                 _write_state(dev, "lowSince", value=now)
@@ -1693,7 +1726,7 @@ class Plugin(indigo.PluginBase):
 
         elif state == "finishing":
             self._track_peak(dev, watts)
-            self._trace_sample(dev, now, watts)
+            self._learning_guard(dev, "trace", self._trace_sample, dev, now, watts)
             # Also checked here: a meter oscillating around the idle threshold
             # flips running/finishing for ever without either state ageing out,
             # and that is just as stuck as one pinned above the run threshold.
@@ -1849,7 +1882,7 @@ class Plugin(indigo.PluginBase):
         # chance to run long. Without this a device warned once would never
         # warn again.
         _write_state(dev, "overrunNotified", value=False)
-        self._trace_start(dev, now, watts)
+        self._learning_guard(dev, "trace start", self._trace_start, dev, now, watts)
         if _door_config(dev) is not None:
             _write_state(dev, "loadEmptied", value=False)
             _write_state(dev, "unloadReminderCount", value=0)
@@ -2019,6 +2052,8 @@ class Plugin(indigo.PluginBase):
                 self.logger.exception(f"[{dev.name}] could not learn from this cycle")
                 said = ""
             _write_state(dev, "lastCycleProgramme", value=said)
+        elif dev.states.get("lastCycleProgramme"):
+            _write_state(dev, "lastCycleProgramme", value="")   # learning was switched off
         # Door sensor (1.14.0): a new finished load starts un-emptied.
         door_cfg = _door_config(dev)
         opened_early = False
@@ -2140,6 +2175,18 @@ class Plugin(indigo.PluginBase):
         log(f"{dev.name}: test notification sent. Pushover delivered to {sent_p} recipient(s), "
             f"email delivered to {sent_e} recipient(s)"
             + (" (email is switched off for this appliance)" if email_off else ""))
+
+    def doorSensorMenuList(self, filter="", valuesDict=None, typeId="", targetId=0):
+        """The door sensor menu: none first, then every device except this appliance."""
+        entries = [("0", "- none -")]
+        try:
+            own = _i(targetId, 0)
+            for d in indigo.devices.iter():
+                if d.id != own:
+                    entries.append((str(d.id), d.name))
+        except Exception:
+            self.logger.exception("could not list devices for the door sensor menu")
+        return entries
 
     def programmeMenuList(self, filter="", valuesDict=None, typeId="", targetId=0):
         """The appliance's learned programmes, for the two programme actions."""

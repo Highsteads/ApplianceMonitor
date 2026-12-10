@@ -93,6 +93,9 @@ class FakeVariable:
 class FakeCollection(dict):
     """Stands in for indigo.devices / indigo.variables (keyed by id or name)."""
 
+    def iter(self, filter=None):
+        return iter(list(self.values()))
+
 
 class FakeServer:
     def __init__(self):
