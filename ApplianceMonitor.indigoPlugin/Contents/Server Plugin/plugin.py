@@ -5,9 +5,29 @@
 #              by a power-monitoring device (e.g. Shelly). Sends Pushover
 #              notifications directly and also fires three Indigo custom
 #              events: cycleStarted, doorReady, socketReminder.
-# Author:      CliveS & Claude Opus 5, Claude Opus 5.5, Claude Fable 5.2
-# Date:        28-11-2026
-# Version:     1.13.0
+# Author:      CliveS & Claude Opus 5, Claude Opus 5.5, Claude Fable 5.2, Claude Sonnet 5.5
+# Date:        10-12-2026
+# Version:     1.14.0
+#
+# v1.14.0 (10-12-2026): programme learning with time remaining, and a door
+# sensor. Both are off until their settings are filled in, so an existing
+# appliance behaves exactly as before.
+# * LEARN PROGRAMMES (new tick box). Each cycle's power is averaged into a
+#   one-minute profile (programmes.py). A finished cycle that looks like a
+#   programme already known joins it, otherwise it starts a new one ("Programme
+#   3", renamed with the Name Programme action). A programme seen twice is then
+#   recognised while a later cycle runs, which gives the states programmeName,
+#   minutesRemaining, expectedFinishAt, progressPercent and programmeConfidence,
+#   and the finished message names it. Profiles live in
+#   Preferences/Plugins/<bundle id>/programmes.json. A cycle whose trace has a
+#   long gap (a restart part-way through) is not learned from.
+# * DOOR SENSOR (new settings). Name a contact sensor on the appliance's door.
+#   The plugin shows doorState, notes when the door is opened after a finished
+#   cycle (event Load Emptied, state loadEmptied), and can repeat a reminder to
+#   empty it (event and alert Unload Reminder) until the door is opened.
+# NOT SEEN ON A REAL CYCLE YET. The profile fixtures come from the washing
+# machine plug's SQL Logger history of 07-12-2026; the door sensor is built
+# from the documents and contract tests alone.
 #
 # v1.13.0 (28-11-2026): a cycle can be priced at what the house's energy cost
 # while it ran. Two new optional settings name the running totals an energy
@@ -281,6 +301,7 @@ try:
     from plugin_utils import install_timestamp_filter
 except ImportError:
     install_timestamp_filter = None
+import programmes
 
 
 # ============================================================
@@ -288,7 +309,7 @@ except ImportError:
 # ============================================================
 
 PLUGIN_ID       = "com.clives.indigoplugin.appliancemonitor"
-PLUGIN_VERSION  = "1.13.0"
+PLUGIN_VERSION  = "1.14.0"
 PUSHOVER_PLUGIN = "io.thechad.indigoplugin.pushover"
 TICK_SECONDS    = 20
 
@@ -615,6 +636,58 @@ def _house_cycle_rate(start, end, kwh_used, minutes):
     return rate_p, None
 
 
+def _learning_on(dev):
+    """True when this appliance has the Learn programmes box ticked (off by default)."""
+    return _as_bool(dev.pluginProps.get("learnProgrammes"), False)
+
+
+def _door_config(dev):
+    """The door sensor settings as a dict, or None when no sensor is chosen.
+
+    {"id": sensor device id, "key": state name, "open_when": True when the state
+    reads true while the door is open}. A blank or zero id means no sensor, which
+    is how every appliance made before 1.14.0 reads.
+    """
+    sensor_id = _i(dev.pluginProps.get("doorSensorDeviceId"), 0)
+    if not sensor_id:
+        return None
+    key = (dev.pluginProps.get("doorSensorStateKey") or "").strip() or "onOffState"
+    return {
+        "id":        sensor_id,
+        "key":       key,
+        "open_when": _as_bool(dev.pluginProps.get("doorSensorOpenWhen"), True),
+    }
+
+
+def _door_reading(value, open_when):
+    """"open", "closed" or None (cannot tell) from a sensor's state value.
+
+    An absent or unrecognised value is None, never "closed": an unknown door
+    must not satisfy a comparison either way. The words open and closed are
+    taken literally, whatever the setting says; anything else is read as a
+    true/false value, where open_when says which of the two means open.
+    """
+    if value is None or value == "":
+        return None
+    if isinstance(value, str):
+        word = value.strip().lower()
+        if word in ("open", "opened"):
+            return "open"
+        if word in ("closed", "close", "shut"):
+            return "closed"
+        if word not in ("true", "false", "on", "off", "1", "0", "yes", "no"):
+            return None
+    truth = _as_bool(value, False)
+    return "open" if truth == open_when else "closed"
+
+
+def _programme_phrase(name):
+    """"programme 3" for an unnamed one, "its Cottons 40 programme" for a named one."""
+    if programmes.is_default_name(name):
+        return name[:1].lower() + name[1:]
+    return f"its {name} programme"
+
+
 def _build_message(dev, event_id):
     """Return (default title, body) for one of the three alerts, or None.
 
@@ -631,6 +704,9 @@ def _build_message(dev, event_id):
         kwh     = _f(dev.states.get("lastCycleEnergyKwh"), 0.0)
         cost    = _f(dev.states.get("lastCycleCostGbp"), 0.0)
         body = f"The {name} has finished"
+        programme = (dev.states.get("lastCycleProgramme") or "").strip()
+        if programme:
+            body += f" {_programme_phrase(programme)}"
         if minutes > 0:
             body += f" after {_say_minutes(minutes)}"
         if kwh > 0 and math.isfinite(kwh):
@@ -662,6 +738,14 @@ def _build_message(dev, event_id):
             body = f"The {name} has not started another cycle."
         return (f"Switch off the {name} socket",
                 body + " Please switch its wall socket off.")
+    if event_id == "unloadReminder":
+        finished_at = _i(dev.states.get("cycleFinishedAt"), 0)
+        said_time   = _say_time(finished_at) if finished_at > 0 else None
+        if said_time:
+            body = f"The {name} finished at {said_time} and has not been emptied yet."
+        else:
+            body = f"The {name} has not been emptied yet."
+        return f"Empty the {name}", body
     return None
 
 
@@ -682,6 +766,8 @@ def _plain_message(dev, event_id):
         return (f"Switch off the {name} socket",
                 f"The {name} has not started another cycle. "
                 f"Please switch its wall socket off.")
+    if event_id == "unloadReminder":
+        return f"Empty the {name}", f"The {name} has not been emptied yet."
     return f"{label} finished", f"The {name} has finished."
 
 
@@ -703,6 +789,13 @@ class Plugin(indigo.PluginBase):
                                     # latched source faults, so a missing meter is
                                     # logged once rather than every 20 seconds
         self.bad_triggers    = set()   # trigger ids already warned about
+        self.prog_data       = {}   # {dev.id: {"store": programmes store, "inflight": dict|None}}
+        self.prog_file_read  = False
+        self.trace           = {}   # {dev.id: {"started": epoch, "bins": {}, "saved": epoch}}
+        self.prog_last_name  = {}   # {dev.id: name last announced as identified}
+        self.door_rt         = {}   # {dev.id: {"prev": "open"|"closed"|None, "opened_finishing": bool,
+                                    #           "fault": epoch of last door-sensor warning}}
+        self.noted           = set()  # (dev.id, feature) already told "not yet proven"
         self.timestamp_enabled = _as_bool(pluginPrefs.get("timestampEnabled"), True)
 
         if install_timestamp_filter:
@@ -794,9 +887,14 @@ class Plugin(indigo.PluginBase):
                 f"{'recovered' if stored_base >= 0 else 'unavailable — this cycle will not report energy'})"
             )
 
+        self._start_programme_and_door(dev)
+
     def deviceStopComm(self, dev):
         self.devices.pop(dev.id, None)
         self.runtime.pop(dev.id, None)
+        self.trace.pop(dev.id, None)
+        self.door_rt.pop(dev.id, None)
+        self.prog_last_name.pop(dev.id, None)
         self.source_faults.pop(dev.id, None)
         self.logger.info(f"Stopped watching: {dev.name}")
 
@@ -893,6 +991,28 @@ class Plugin(indigo.PluginBase):
             errors["maxCycleMinutes"] = "Must be zero or a positive integer (minutes); 0 disables the check."
         if _i(valuesDict.get("sourceStaleMinutes") or 0, -1) < 0:
             errors["sourceStaleMinutes"] = "Must be zero or a positive integer (minutes); 0 disables the check."
+        # Door sensor (1.14.0). All optional; a blank sensor means none.
+        sensor_id = _i(valuesDict.get("doorSensorDeviceId") or 0, 0)
+        if sensor_id:
+            if sensor_id not in indigo.devices:
+                errors["doorSensorDeviceId"] = "No device with that id."
+            elif devId and sensor_id == _i(devId, 0):
+                errors["doorSensorDeviceId"] = "An appliance cannot be its own door sensor."
+            else:
+                sensor = indigo.devices[sensor_id]
+                door_key = (valuesDict.get("doorSensorStateKey") or "").strip() or "onOffState"
+                if door_key not in sensor.states:
+                    skeys = ", ".join(sorted(str(k) for k in sensor.states.keys()
+                                             if not str(k).endswith(".ui"))[:12]) or "(none)"
+                    errors["doorSensorStateKey"] = (
+                        f"'{sensor.name}' has no state called '{door_key}'. Available: {skeys}")
+        unload_min = _i(valuesDict.get("unloadReminderMinutes") or 0, -1)
+        if unload_min < 0:
+            errors["unloadReminderMinutes"] = "Must be zero or a positive integer (minutes); 0 means no reminders."
+        elif unload_min > 0 and not sensor_id:
+            errors["unloadReminderMinutes"] = "Reminders to empty it need a door sensor above."
+        if _i(valuesDict.get("unloadReminderMax") or 3, -1) < 1:
+            errors["unloadReminderMax"] = "Must be a whole number of 1 or more."
         # A limit shorter than the debounce would warn about every ordinary
         # cycle, which trains people to ignore the warning.
         debounce_min = _i(valuesDict.get("debounceMinutes"), 0)
@@ -1078,6 +1198,7 @@ class Plugin(indigo.PluginBase):
         "cycleStarted":   ("notifyCycleStarted",   "titleCycleStarted"),
         "doorReady":      ("notifyDoorReady",      "titleDoorReady"),
         "socketReminder": ("notifySocketReminder", "titleSocketReminder"),
+        "unloadReminder": ("notifyUnloadReminder", "titleUnloadReminder"),
     }
 
     def _notify(self, dev, event_id):
@@ -1118,6 +1239,259 @@ class Plugin(indigo.PluginBase):
                 self.sleep(TICK_SECONDS)
         except self.StopThread:
             pass
+
+    # --------------------------------------------------------
+    # Programme learning (1.14.0)
+    # --------------------------------------------------------
+
+    def _programme_path(self):
+        return _os.path.join(indigo.server.getInstallFolderPath(), "Preferences",
+                             "Plugins", PLUGIN_ID, "programmes.json")
+
+    def _prog(self, dev_id):
+        """This appliance's {"store", "inflight"}, reading the file on first use."""
+        if not self.prog_file_read:
+            self.prog_file_read = True
+            try:
+                data, problem = programmes.load_file(self._programme_path())
+            except Exception:
+                data, problem = {}, "could not be read"
+                self.logger.exception("programmes file")
+            if problem:
+                self.logger.warning(f"Learned programmes: {problem}")
+            for key, entry in data.items():
+                try:
+                    store = entry["store"]
+                    if not isinstance(store.get("programmes"), list):
+                        raise ValueError("no programme list")
+                    self.prog_data[int(key)] = {"store": store, "inflight": entry.get("inflight")}
+                except Exception:
+                    self.logger.warning(f"Learned programmes for device {key} were damaged "
+                                        f"and have been dropped.")
+        entry = self.prog_data.get(dev_id)
+        if entry is None:
+            entry = {"store": programmes.new_store(), "inflight": None}
+            self.prog_data[dev_id] = entry
+        return entry
+
+    def _save_programmes(self):
+        try:
+            programmes.save_file(
+                self._programme_path(),
+                {str(k): v for k, v in self.prog_data.items()})
+        except Exception:
+            self.logger.exception("could not save the learned programmes")
+
+    def _note_unproven(self, dev, feature, text):
+        """One INFO line the first time an unproven feature runs on an appliance."""
+        if (dev.id, feature) in self.noted:
+            return
+        self.noted.add((dev.id, feature))
+        self.logger.info(f"[{dev.name}] {text} It is built from the documents and has "
+                         f"not yet been proven on a real appliance, so please report "
+                         f"how it gets on.")
+
+    @staticmethod
+    def _set_if_changed(dev, key, value, uiValue=None):
+        if dev.states.get(key) != value:
+            _write_state(dev, key, value, uiValue)
+
+    def _write_programme_totals(self, dev):
+        store = self._prog(dev.id)["store"]
+        self._set_if_changed(dev, "learnedProgrammes", len(store["programmes"]))
+        self._set_if_changed(dev, "programmeSummary", programmes.summary(store) or "none yet")
+
+    def _blank_programme_states(self, dev):
+        """Show no programme and no time remaining."""
+        self.prog_last_name.pop(dev.id, None)
+        self._set_if_changed(dev, "programmeName", "")
+        self._set_if_changed(dev, "programmeConfidence", 0)
+        self._set_if_changed(dev, "minutesRemaining", -1, "n/a")
+        self._set_if_changed(dev, "expectedFinishAt", 0)
+        self._set_if_changed(dev, "progressPercent", 0)
+
+    def _start_programme_and_door(self, dev):
+        """Seed the 1.14.0 states, and pick up where a restart left off."""
+        if _i(dev.states.get("programmeStateVersion"), 0) < 1:
+            self._blank_programme_states(dev)
+            _write_state(dev, "minutesRemaining", -1, "n/a")
+            _write_state(dev, "learnedProgrammes", 0)
+            _write_state(dev, "programmeSummary", "none yet")
+            _write_state(dev, "programmeStateVersion", 1)
+        if _learning_on(dev):
+            entry = self._prog(dev.id)
+            self._write_programme_totals(dev)
+            self._note_unproven(dev, "learn",
+                "Programme learning is on: the appliance learns each programme it runs and "
+                "shows the time left once a programme has been seen twice.")
+            started  = _i(dev.states.get("cycleStartedAt"), 0)
+            inflight = entry.get("inflight")
+            if (dev.states.get("cycleState") in ("running", "finishing") and started
+                    and isinstance(inflight, dict) and inflight.get("started") == started
+                    and isinstance(inflight.get("bins"), dict)):
+                self.trace[dev.id] = {"started": started, "bins": inflight["bins"],
+                                      "saved": int(time.time())}
+                self.logger.info(f"[{dev.name}] picked up the cycle's power trace after the restart.")
+        if _door_config(dev) is not None:
+            self._note_unproven(dev, "door",
+                "The door sensor is set: the appliance notes when the door is opened after a "
+                "cycle and can remind you to empty it.")
+
+    def _trace_start(self, dev, now, watts):
+        """Begin the power trace of a cycle that has just started."""
+        self.trace.pop(dev.id, None)
+        if not _learning_on(dev):
+            return
+        bins = {}
+        programmes.add_sample(bins, 0, watts)
+        self.trace[dev.id] = {"started": now, "bins": bins, "saved": now}
+
+    def _trace_sample(self, dev, now, watts):
+        """Add this reading to the running cycle's trace and keep the match up to date."""
+        tr = self.trace.get(dev.id)
+        if tr is None:
+            return
+        programmes.add_sample(tr["bins"], now - tr["started"], watts)
+        if now - tr["saved"] >= 300:
+            tr["saved"] = now
+            entry = self._prog(dev.id)
+            entry["inflight"] = {"started": tr["started"], "bins": tr["bins"]}
+            self._save_programmes()
+        self._update_programme(dev, now)
+
+    def _update_programme(self, dev, now):
+        tr = self.trace.get(dev.id)
+        if tr is None:
+            return
+        store = self._prog(dev.id)["store"]
+        found = programmes.match_running(tr["bins"], now - tr["started"], store)
+        if found is None:
+            if self.prog_last_name.get(dev.id) is not None or dev.states.get("programmeName"):
+                self._blank_programme_states(dev)
+            return
+        prog = found["programme"]
+        left = found["remaining_minutes"]
+        ui   = "due about now" if left <= 0 else f"about {left} min"
+        self._set_if_changed(dev, "programmeName", prog["name"])
+        self._set_if_changed(dev, "programmeConfidence", found["confidence"])
+        self._set_if_changed(dev, "minutesRemaining", left, ui)
+        self._set_if_changed(dev, "expectedFinishAt", int(now + left * 60))
+        self._set_if_changed(dev, "progressPercent", found["progress"])
+        if self.prog_last_name.get(dev.id) != prog["name"]:
+            self.prog_last_name[dev.id] = prog["name"]
+            self.logger.info(
+                f"[{dev.name}] this looks like {prog['name']} ({found['confidence']}% sure): "
+                f"{ui} to go.")
+
+    def _learn_cycle(self, dev, started_at, minutes, duration_known, kwh):
+        """Add the cycle that has just finished to the learned programmes.
+
+        Returns the name of the programme it matched when that programme was
+        already known, otherwise "".
+        """
+        tr = self.trace.get(dev.id)
+        if tr is None or not duration_known or tr["started"] != started_at:
+            self.logger.info(f"[{dev.name}] this cycle's power trace was not kept from the "
+                             f"start, so it was not learned from.")
+            return ""
+        profile = programmes.finished_profile(tr["bins"], minutes)
+        if profile is None:
+            self.logger.info(f"[{dev.name}] this cycle's power trace has too many gaps, so it "
+                             f"was not learned from.")
+            return ""
+        entry = self._prog(dev.id)
+        prog, created, before = programmes.learn(entry["store"], profile, minutes, kwh)
+        entry["inflight"] = None
+        if prog is None:
+            self.logger.warning(
+                f"[{dev.name}] {programmes.MAX_PROGRAMMES} programmes are already learned and "
+                f"this cycle matches none of them, so it was not added. Forget one that is "
+                f"no use with the Forget Programme action.")
+            return ""
+        self._save_programmes()
+        self._write_programme_totals(dev)
+        if created:
+            self.logger.info(
+                f"[{dev.name}] learned a new programme, {prog['name']} ({minutes} min). "
+                f"It will be recognised once the appliance has run it twice.")
+            return ""
+        self.logger.info(
+            f"[{dev.name}] that cycle matched {prog['name']}, which has now run {prog['count']} times.")
+        return prog["name"]
+
+    # --------------------------------------------------------
+    # Door sensor (1.14.0)
+    # --------------------------------------------------------
+
+    def _read_door(self, dev, cfg):
+        """"open", "closed" or None. A sensor that cannot be read is warned about hourly."""
+        dr = self.door_rt.setdefault(dev.id, {"prev": None, "opened_finishing": False, "fault": 0})
+        why = None
+        if cfg["id"] not in indigo.devices:
+            why = f"the door sensor (device id {cfg['id']}) no longer exists"
+        else:
+            sensor = indigo.devices[cfg["id"]]
+            if cfg["key"] not in sensor.states:
+                why = f"door sensor '{sensor.name}' has no state called '{cfg['key']}'"
+            else:
+                reading = _door_reading(sensor.states.get(cfg["key"]), cfg["open_when"])
+                if reading is not None:
+                    return reading
+                why = (f"door sensor '{sensor.name}' reads "
+                       f"{sensor.states.get(cfg['key'])!r}, which is not open or closed")
+        now = time.time()
+        if now - dr["fault"] >= FAULT_REPEAT_SECONDS:
+            dr["fault"] = now
+            self.logger.warning(f"[{dev.name}] {why}, so the door cannot be followed.")
+        return None
+
+    def _poll_door(self, dev, state, now):
+        """Follow the door sensor. Returns True when the load was emptied on this tick."""
+        cfg = _door_config(dev)
+        if cfg is None:
+            return False
+        dr      = self.door_rt.setdefault(dev.id, {"prev": None, "opened_finishing": False, "fault": 0})
+        reading = self._read_door(dev, cfg)
+        prev    = dr["prev"]
+        if reading is not None:
+            dr["prev"] = reading
+        self._set_if_changed(dev, "doorState", reading or "unknown")
+        if prev == "closed" and reading == "open":
+            if state == "doorWait":
+                if not _as_bool(dev.states.get("loadEmptied"), False):
+                    self._mark_emptied(dev, now)
+                    return True
+            elif state == "finishing":
+                # Opened while the plugin was still waiting out the end-of-cycle
+                # debounce: counts as emptied if the cycle then really ends.
+                dr["opened_finishing"] = True
+        return False
+
+    def _mark_emptied(self, dev, now):
+        _write_state(dev, "loadEmptied", True)
+        _write_state(dev, "loadEmptiedAt", now)
+        log(f"{dev.name}: door opened after the cycle, so it has been emptied")
+        self._notify(dev, "loadEmptied")
+
+    def _unload_step(self, dev, elapsed, door_delay, emptied):
+        """Send the reminder to empty the appliance when one is due.
+
+        Returns True while more reminders are still to come, which keeps the
+        appliance in doorWait past its socket reminder.
+        """
+        minutes = _i(dev.pluginProps.get("unloadReminderMinutes") or 0, 0)
+        if minutes <= 0 or emptied:
+            return False
+        limit = _i(dev.pluginProps.get("unloadReminderMax") or 3, 3)
+        count = _i(dev.states.get("unloadReminderCount"), 0)
+        if count >= limit:
+            return False
+        if elapsed >= door_delay + (count + 1) * minutes * 60:
+            count += 1
+            _write_state(dev, "unloadReminderCount", count)
+            self._notify(dev, "unloadReminder")
+            log(f"{dev.name}: reminder {count} of {limit} to empty the appliance")
+        return count < limit
 
     # --------------------------------------------------------
     # State machine
@@ -1238,6 +1612,7 @@ class Plugin(indigo.PluginBase):
         state = dev.states.get("cycleState", "idle")
 
         _write_state(dev, "currentWatts", value=watts, uiValue=f"{watts:.1f} W")
+        door_emptied_now = self._poll_door(dev, state, now)
 
         if self.debug:
             self.logger.debug(f"[{dev.name}] state={state} watts={watts:.1f}")
@@ -1308,6 +1683,7 @@ class Plugin(indigo.PluginBase):
 
         elif state == "running":
             self._track_peak(dev, watts)
+            self._trace_sample(dev, now, watts)
             self._check_cycle_overrun(dev, now, max_cycle_s)
             if watts < idle_w:
                 _write_state(dev, "lowSince", value=now)
@@ -1317,6 +1693,7 @@ class Plugin(indigo.PluginBase):
 
         elif state == "finishing":
             self._track_peak(dev, watts)
+            self._trace_sample(dev, now, watts)
             # Also checked here: a meter oscillating around the idle threshold
             # flips running/finishing for ever without either state ageing out,
             # and that is just as stuck as one pinned above the run threshold.
@@ -1324,6 +1701,9 @@ class Plugin(indigo.PluginBase):
             if watts >= run_w:
                 _write_state(dev, "lowSince", value=0)
                 _write_state(dev, "cycleState", value="running")
+                # Power came back, so a door opened meanwhile was a pause, not the end.
+                self.door_rt.setdefault(dev.id, {"prev": None, "opened_finishing": False,
+                                                 "fault": 0})["opened_finishing"] = False
                 if self.debug:
                     self.logger.debug(f"[{dev.name}] returned to running")
             else:
@@ -1350,6 +1730,13 @@ class Plugin(indigo.PluginBase):
             door_notified   = _as_bool(dev.states.get("doorNotified"), False)
             socket_notified = _as_bool(dev.states.get("socketNotified"), False)
 
+            # Door sensor (1.14.0): keep reminding to empty it while it is
+            # still full. hold stays True while more reminders are to come.
+            hold = False
+            if _door_config(dev) is not None:
+                emptied = door_emptied_now or _as_bool(dev.states.get("loadEmptied"), False)
+                hold = self._unload_step(dev, elapsed, door_delay, emptied)
+
             # The notified flag is set BEFORE notifying on purpose: if a channel
             # blows up we must not re-notify every 20 seconds forever. _notify
             # guards each channel internally, so a failure is logged, not lost.
@@ -1362,7 +1749,12 @@ class Plugin(indigo.PluginBase):
                 _write_state(dev, "socketNotified", value=True)
                 self._notify(dev, "socketReminder")
                 log(f"{dev.name}: socket-off reminder ({elapsed // 60} min after cycle end)")
-                # Job done - back to idle, ready for the next cycle.
+                # Job done - back to idle, ready for the next cycle, unless
+                # reminders to empty the appliance are still to come.
+                if not hold:
+                    self._reset_to_idle(dev)
+            elif socket_notified and not hold and _door_config(dev) is not None:
+                # Held past the socket reminder for unload reminders, now finished.
                 self._reset_to_idle(dev)
 
     # --------------------------------------------------------
@@ -1457,6 +1849,12 @@ class Plugin(indigo.PluginBase):
         # chance to run long. Without this a device warned once would never
         # warn again.
         _write_state(dev, "overrunNotified", value=False)
+        self._trace_start(dev, now, watts)
+        if _door_config(dev) is not None:
+            _write_state(dev, "loadEmptied", value=False)
+            _write_state(dev, "unloadReminderCount", value=0)
+            self.door_rt.setdefault(dev.id, {"prev": None, "opened_finishing": False,
+                                             "fault": 0})["opened_finishing"] = False
         log(f"{dev.name}: cycle started")
         if prev != "running":
             self._notify(dev, "cycleStarted")
@@ -1612,8 +2010,28 @@ class Plugin(indigo.PluginBase):
         _write_state(dev, "lowSince",           value=0)
         _write_state(dev, "doorNotified",       value=False)
         _write_state(dev, "socketNotified",     value=False)
+        # Programme learning (1.14.0): add this cycle to what the appliance knows.
+        if _learning_on(dev):
+            try:
+                said = self._learn_cycle(dev, started_at, minutes, duration_known,
+                                         kwh_used if kwh_known else None)
+            except Exception:
+                self.logger.exception(f"[{dev.name}] could not learn from this cycle")
+                said = ""
+            _write_state(dev, "lastCycleProgramme", value=said)
+        # Door sensor (1.14.0): a new finished load starts un-emptied.
+        door_cfg = _door_config(dev)
+        opened_early = False
+        if door_cfg is not None:
+            dr = self.door_rt.setdefault(dev.id, {"prev": None, "opened_finishing": False, "fault": 0})
+            opened_early = dr["opened_finishing"]
+            dr["opened_finishing"] = False
+            _write_state(dev, "loadEmptied", value=False)
+            _write_state(dev, "unloadReminderCount", value=0)
         # Reset runtime so the next cycle starts clean.
         self._clear_cycle_metrics(dev)
+        if opened_early:
+            self._mark_emptied(dev, int(time.time()))
 
         if kwh_known:
             if basis == "house":
@@ -1633,6 +2051,9 @@ class Plugin(indigo.PluginBase):
         restart, so both have to be cleared together.
         """
         self.runtime[dev.id] = {"peak": 0.0, "kwh_start": None, "above": 0}
+        had_trace = self.trace.pop(dev.id, None) is not None
+        if had_trace or dev.id in self.prog_last_name or dev.states.get("programmeName"):
+            self._blank_programme_states(dev)
         _write_state(dev, "cyclePeakWatts", value=0.0, uiValue="0 W")
         _write_state(dev, "cycleKwhStart",  value=-1.0, uiValue="n/a")
         _write_state(dev, "cycleHouseKwhStart",  value=-1.0, uiValue="n/a")
@@ -1719,6 +2140,82 @@ class Plugin(indigo.PluginBase):
         log(f"{dev.name}: test notification sent. Pushover delivered to {sent_p} recipient(s), "
             f"email delivered to {sent_e} recipient(s)"
             + (" (email is switched off for this appliance)" if email_off else ""))
+
+    def programmeMenuList(self, filter="", valuesDict=None, typeId="", targetId=0):
+        """The appliance's learned programmes, for the two programme actions."""
+        entries = []
+        try:
+            store = self._prog(_i(targetId, 0))["store"]
+            entries = [(str(p["id"]), f"{p['name']} ({p['count']} cycles)")
+                       for p in store["programmes"]]
+        except Exception:
+            self.logger.exception("could not list the learned programmes")
+        if typeId == "forgetProgramme" and entries:
+            entries.append(("all", "All programmes"))
+        return entries or [("", "No programmes learned yet")]
+
+    def validateActionConfigUi(self, valuesDict, typeId, deviceId):
+        errors = indigo.Dict()
+        if typeId == "nameProgramme":
+            if not (valuesDict.get("programme") or "").strip():
+                errors["programme"] = "Choose a programme."
+            new_name = (valuesDict.get("newName") or "").strip()
+            if not new_name:
+                errors["newName"] = "Type the name to give it."
+            elif len(new_name) > 40:
+                errors["newName"] = "Keep the name to 40 characters or fewer."
+        elif typeId == "forgetProgramme":
+            if not (valuesDict.get("programme") or "").strip():
+                errors["programme"] = "Choose a programme, or all of them."
+        if errors:
+            return (False, valuesDict, errors)
+        return (True, valuesDict)
+
+    def actionNameProgramme(self, action):
+        """Give a learned programme a name you will recognise."""
+        dev = self._action_device(action)
+        if dev is None:
+            return
+        wanted   = str(action.props.get("programme", "")).strip()
+        new_name = str(action.props.get("newName", "")).strip()
+        store    = self._prog(dev.id)["store"]
+        prog     = next((p for p in store["programmes"] if str(p["id"]) == wanted), None)
+        if prog is None:
+            self.logger.error(f"[{dev.name}] no learned programme matches '{wanted}', so nothing was renamed.")
+            return
+        if not new_name or len(new_name) > 40:
+            self.logger.error(f"[{dev.name}] the programme name must be 1 to 40 characters.")
+            return
+        if any(p is not prog and p["name"].lower() == new_name.lower() for p in store["programmes"]):
+            self.logger.error(f"[{dev.name}] another programme is already called '{new_name}'.")
+            return
+        old = prog["name"]
+        prog["name"] = new_name
+        self._save_programmes()
+        self._write_programme_totals(dev)
+        log(f"{dev.name}: {old} is now called {new_name}")
+
+    def actionForgetProgramme(self, action):
+        """Forget one learned programme, or all of them."""
+        dev = self._action_device(action)
+        if dev is None:
+            return
+        wanted = str(action.props.get("programme", "")).strip()
+        entry  = self._prog(dev.id)
+        store  = entry["store"]
+        if wanted == "all":
+            gone = len(store["programmes"])
+            store["programmes"] = []
+        else:
+            before = len(store["programmes"])
+            store["programmes"] = [p for p in store["programmes"] if str(p["id"]) != wanted]
+            gone = before - len(store["programmes"])
+        if not gone:
+            self.logger.error(f"[{dev.name}] no learned programme matches '{wanted}', so nothing was forgotten.")
+            return
+        self._save_programmes()
+        self._write_programme_totals(dev)
+        log(f"{dev.name}: forgot {gone} learned programme(s)")
 
     # --------------------------------------------------------
     # Menu handlers

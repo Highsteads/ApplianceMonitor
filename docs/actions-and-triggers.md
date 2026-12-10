@@ -7,7 +7,7 @@ nav_order: 6
 
 ## Triggers
 
-The plugin has four events you can build Indigo triggers on, for anything beyond its own alerts — switching a light on, speaking an announcement, or sending a message through another plugin.
+The plugin has six events you can build Indigo triggers on, for anything beyond its own alerts — switching a light on, speaking an announcement, or sending a message through another plugin.
 
 | Event | When it runs |
 |---|---|
@@ -15,6 +15,8 @@ The plugin has four events you can build Indigo triggers on, for anything beyond
 | **Appliance Monitor: Door Ready** | When the door-ready delay has passed after the power stopped. |
 | **Appliance Monitor: Socket-Off Reminder** | When the socket-reminder delay has passed after the power stopped, if no new cycle has started. |
 | **Appliance Monitor: Cycle Overrun** | Once, when a cycle has run longer than the appliance's **Warn if a cycle runs longer than** setting. |
+| **Appliance Monitor: Emptied (door opened after cycle)** | Once, when the door sensor shows the door opened after a finished cycle. Needs a door sensor. |
+| **Appliance Monitor: Empty-It Reminder** | Each time a reminder to empty the appliance is due, up to the most set, until the door is opened. Needs a door sensor and a reminder interval. |
 
 These run whether or not you have ticked the matching Pushover and email alerts.
 
@@ -32,11 +34,19 @@ The plugin does not end the cycle for you, because a cycle that never really end
 
 ## Actions
 
-Both actions work on one appliance. Add them to an action group, a schedule or a trigger like any other action, choose the action from the Appliance Monitor actions, and pick the appliance.
+The actions work on one appliance. Add them to an action group, a schedule or a trigger like any other action, choose the action from the Appliance Monitor actions, and pick the appliance.
 
 ### Reset Appliance to Idle
 
 Puts the appliance back to **idle** and forgets the cycle under way, without recording it and without sending anything. Use it to clear a cycle stuck at **running**. If the appliance is showing a meter fault in red, the red stays until the meter reads properly again. The Event Log says what state the appliance was in and, if a cycle was under way, how long it had been running.
+
+### Name Programme
+
+Gives a programme the appliance has learned a name you will recognise, such as *Cottons 40*. Choose the programme from the list, which shows what it has learned so far, and type the name. Two programmes cannot share a name. Needs **Learn programmes and show time left** ticked.
+
+### Forget Programme
+
+Removes one learned programme, or all of them, so the appliance learns afresh. Cycle history is not touched.
 
 ### Send Test Notification
 

@@ -7,6 +7,25 @@ nav_order: 10
 
 The newest version is at the top.
 
+## 1.14.0 — 10 December 2026
+
+Two new options, both off until you set them. An existing appliance behaves exactly as before.
+
+**Learn programmes.** Tick **Learn programmes and show time left** on an appliance and it keeps the power pattern of each cycle, minute by minute.
+
+- A finished cycle that looks like one it knows (the same shape, and about the same length) joins that programme. Otherwise it starts a new one, called *Programme 1*, *Programme 2* and so on. Use the **Name Programme** action to call one *Cottons 40*, and **Forget Programme** to remove one or all.
+- Once a programme has run twice, a later cycle of it is recognised part-way through, after about ten minutes, and only when it is clearly that programme and not another. The appliance then shows **Programme**, **Minutes Remaining**, **Expected Finish (epoch)**, **Progress (%)** and **Programme Confidence (%)**, and the Event Log says what it has recognised. Before it is sure, the minutes remaining read -1.
+- The finished alert names the programme once it is known, for example *The washing machine has finished its Cottons 40 programme after 63 minutes*.
+- Up to ten programmes are kept for each appliance. They are stored in the Indigo Preferences folder, in `Plugins/com.clives.indigoplugin.appliancemonitor/programmes.json`. A cycle whose power trace was not kept from the start, for example after a restart with no saved trace, is not learned from, and the log says so.
+- New states **Last Cycle Programme**, **Learned Programmes** and **Programme Summary**.
+
+**Door sensor.** Choose a contact sensor on the appliance's door.
+
+- **Door** shows open, closed or unknown. When the door is opened after a finished cycle, **Load Emptied** becomes true and the **Appliance Monitor: Emptied** trigger runs.
+- Set **Remind me to empty it every (min)** and a reminder goes out by Pushover and email, and the **Appliance Monitor: Empty-It Reminder** trigger runs, at that interval after the door-ready time, up to **Most reminders to send**, until the door is opened. The appliance stays in **doorWait** until the last reminder has been sent.
+
+**Not yet proven.** Programme recognition was checked against two real washing machine cycles from the Indigo history, run on 7 December 2026. It has not yet followed a live cycle. The door sensor was built from the documents and tested with a stand-in sensor only. If you try either, please report how it gets on.
+
 ## 1.13.0 — 28 November 2026
 
 A cycle can now be priced at what the house's energy cost while it ran, not only at the grid price when it ended.

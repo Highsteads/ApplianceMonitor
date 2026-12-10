@@ -26,4 +26,35 @@
         </ConfigUI>
     </Action>
 
+    <Action id="nameProgramme" deviceFilter="self.applianceMonitor" uiPath="ApplianceActions">
+        <Name>Name Programme</Name>
+        <CallbackMethod>actionNameProgramme</CallbackMethod>
+        <ConfigUI>
+            <Field id="instructions" type="label" fontSize="small">
+                <Label>Gives a programme the appliance has learned a name you will recognise, such as Cottons 40. Needs Learn programmes ticked on the appliance.</Label>
+            </Field>
+            <Field id="programme" type="menu">
+                <Label>Programme:</Label>
+                <List class="self" method="programmeMenuList" dynamicReload="true"/>
+            </Field>
+            <Field id="newName" type="textfield">
+                <Label>New name:</Label>
+            </Field>
+        </ConfigUI>
+    </Action>
+
+    <Action id="forgetProgramme" deviceFilter="self.applianceMonitor" uiPath="ApplianceActions">
+        <Name>Forget Programme</Name>
+        <CallbackMethod>actionForgetProgramme</CallbackMethod>
+        <ConfigUI>
+            <Field id="instructions" type="label" fontSize="small">
+                <Label>Removes one learned programme, or all of them, so the appliance learns afresh. Cycle history is not touched.</Label>
+            </Field>
+            <Field id="programme" type="menu">
+                <Label>Programme:</Label>
+                <List class="self" method="programmeMenuList" dynamicReload="true"/>
+            </Field>
+        </ConfigUI>
+    </Action>
+
 </Actions>

@@ -22,6 +22,14 @@ When the appliance is **idle**, the plugin waits for **two readings in a row** a
 
 While the cycle runs, the plugin keeps the highest reading it sees.
 
+## Learning programmes
+
+With **Learn programmes and show time left** ticked, the plugin averages the power into one-minute readings as a cycle runs. When the cycle ends it compares that pattern, in blocks of five minutes so a heater that comes on a few minutes early does not matter, with each programme it already knows. A close match of about the same length joins that programme. Anything else starts a new one.
+
+Once a programme has run twice, a later cycle is compared with it as it goes. After about ten minutes the plugin names the programme if it is clearly that one. If two programmes still look alike, it says nothing yet, because every programme starts by filling the drum. The minutes left are the programme's usual length less the time so far.
+
+This is built from the documents. It was checked on two real washing machine cycles from the Indigo history, but it has not yet followed a live cycle.
+
 ## A cycle ending
 
 Most appliances rest part-way through a cycle — a washing machine between rinse and spin, say — so a drop in power does not always mean the cycle has ended.

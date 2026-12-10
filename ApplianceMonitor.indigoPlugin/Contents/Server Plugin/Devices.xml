@@ -94,6 +94,15 @@
                 <Label>Fires the cycleOverrun event, once, if a cycle is still running after this long. Catches a meter stuck above the run threshold, which otherwise leaves the appliance reading "running" for ever and no door-ready alert is ever sent. It only warns — it does not end the cycle, because a cycle that never really ended has no honest duration or energy to record. Use the Reset Appliance to Idle action to clear one. 0 disables the check.</Label>
             </Field>
 
+            <Field id="separator1b" type="separator"/>
+
+            <Field id="learnProgrammes" type="checkbox" defaultValue="false">
+                <Label>Learn programmes and show time left:</Label>
+            </Field>
+            <Field id="label_learnProgrammes_info" type="label">
+                <Label>Remembers the power pattern of each cycle, groups cycles that look alike into programmes, and once a programme has run twice, names it while it runs and shows the minutes left. Off by default. Built from the documents, not yet proven on a real appliance. Rename programmes with the Name Programme action.</Label>
+            </Field>
+
             <Field id="separator2" type="separator"/>
 
             <Field id="sourceOnlineStateKey" type="textfield" defaultValue="deviceOnline">
@@ -124,6 +133,49 @@
             </Field>
             <Field id="label_socketReminderMinutes_info" type="label">
                 <Label>Fires the socketReminder event this long after cycle end if no new cycle has started. Use this to prompt yourself to switch off a manual wall socket.</Label>
+            </Field>
+
+            <Field id="separator2c" type="separator"/>
+
+            <Field id="doorSensorDeviceId" type="menu" defaultValue="0">
+                <Label>Door sensor (optional):</Label>
+                <List>
+                    <Option value="0">- none -</Option>
+                </List>
+                <List class="indigo.devices"/>
+            </Field>
+            <Field id="doorSensorStateKey" type="textfield" defaultValue="onOffState">
+                <Label>Door sensor state name:</Label>
+            </Field>
+            <Field id="doorSensorOpenWhen" type="menu" defaultValue="true">
+                <Label>Door is open when that state is:</Label>
+                <List>
+                    <Option value="true">True or on</Option>
+                    <Option value="false">False or off</Option>
+                </List>
+            </Field>
+            <Field id="label_doorSensor_info" type="label">
+                <Label>A contact sensor on the appliance's door. The plugin shows whether the door is open, notes when it is opened after a finished cycle (the load is emptied), and can remind you until then. A state reading open or closed is read as it says. Built from the documents, not yet proven on a real appliance.</Label>
+            </Field>
+
+            <Field id="unloadReminderMinutes" type="textfield" defaultValue="0">
+                <Label>Remind me to empty it every (min):</Label>
+            </Field>
+            <Field id="label_unloadReminderMinutes_info" type="label">
+                <Label>Needs the door sensor. After the cycle ends and the door-ready delay passes, sends a reminder this often until the door is opened. 0 means no reminders.</Label>
+            </Field>
+
+            <Field id="unloadReminderMax" type="textfield" defaultValue="3">
+                <Label>Most reminders to send:</Label>
+            </Field>
+
+            <Field id="notifyUnloadReminder" type="checkbox" defaultValue="true">
+                <Label>Notify on empty-it reminder:</Label>
+            </Field>
+
+            <Field id="titleUnloadReminder" type="textfield" defaultValue="">
+                <Label>Empty-it reminder title:</Label>
+                <Description>Blank gives "Empty the washing machine", with your name.</Description>
             </Field>
 
             <Field id="separator3" type="separator"/>
@@ -319,6 +371,72 @@
                 <ValueType>Boolean</ValueType>
                 <TriggerLabel>Socket notified flag changes</TriggerLabel>
                 <ControlPageLabel>Socket Notified</ControlPageLabel>
+            </State>
+            <!-- 1.14.0: programme learning and the door sensor. -->
+            <State id="programmeName">
+                <ValueType>String</ValueType>
+                <TriggerLabel>Recognised programme changes</TriggerLabel>
+                <ControlPageLabel>Programme</ControlPageLabel>
+            </State>
+            <State id="programmeConfidence">
+                <ValueType>Integer</ValueType>
+                <TriggerLabel>Programme confidence changes</TriggerLabel>
+                <ControlPageLabel>Programme Confidence (%)</ControlPageLabel>
+            </State>
+            <State id="minutesRemaining">
+                <ValueType>Integer</ValueType>
+                <TriggerLabel>Minutes remaining changes</TriggerLabel>
+                <ControlPageLabel>Minutes Remaining (-1 unknown)</ControlPageLabel>
+            </State>
+            <State id="expectedFinishAt">
+                <ValueType>Integer</ValueType>
+                <TriggerLabel>Expected finish time changes</TriggerLabel>
+                <ControlPageLabel>Expected Finish (epoch)</ControlPageLabel>
+            </State>
+            <State id="progressPercent">
+                <ValueType>Integer</ValueType>
+                <TriggerLabel>Progress changes</TriggerLabel>
+                <ControlPageLabel>Progress (%)</ControlPageLabel>
+            </State>
+            <State id="lastCycleProgramme">
+                <ValueType>String</ValueType>
+                <TriggerLabel>Last cycle programme changes</TriggerLabel>
+                <ControlPageLabel>Last Cycle Programme</ControlPageLabel>
+            </State>
+            <State id="learnedProgrammes">
+                <ValueType>Integer</ValueType>
+                <TriggerLabel>Learned programme count changes</TriggerLabel>
+                <ControlPageLabel>Learned Programmes</ControlPageLabel>
+            </State>
+            <State id="programmeSummary">
+                <ValueType>String</ValueType>
+                <TriggerLabel>Programme summary changes</TriggerLabel>
+                <ControlPageLabel>Programme Summary</ControlPageLabel>
+            </State>
+            <State id="programmeStateVersion">
+                <ValueType>Integer</ValueType>
+                <TriggerLabel>Programme state schema version changes</TriggerLabel>
+                <ControlPageLabel>Programme State Schema Version</ControlPageLabel>
+            </State>
+            <State id="doorState">
+                <ValueType>String</ValueType>
+                <TriggerLabel>Door state changes</TriggerLabel>
+                <ControlPageLabel>Door</ControlPageLabel>
+            </State>
+            <State id="loadEmptied">
+                <ValueType>Boolean</ValueType>
+                <TriggerLabel>Load emptied flag changes</TriggerLabel>
+                <ControlPageLabel>Load Emptied</ControlPageLabel>
+            </State>
+            <State id="loadEmptiedAt">
+                <ValueType>Integer</ValueType>
+                <TriggerLabel>Load emptied time changes</TriggerLabel>
+                <ControlPageLabel>Load Emptied (epoch)</ControlPageLabel>
+            </State>
+            <State id="unloadReminderCount">
+                <ValueType>Integer</ValueType>
+                <TriggerLabel>Empty-it reminders sent changes</TriggerLabel>
+                <ControlPageLabel>Empty-it Reminders Sent</ControlPageLabel>
             </State>
             <State id="overrunNotified">
                 <ValueType>Boolean</ValueType>

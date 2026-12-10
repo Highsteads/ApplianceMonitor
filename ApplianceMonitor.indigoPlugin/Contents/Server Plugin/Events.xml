@@ -59,4 +59,30 @@
         </ConfigUI>
     </Event>
 
+    <Event id="loadEmptied">
+        <Name>Appliance Monitor: Emptied (door opened after cycle)</Name>
+        <ConfigUI>
+            <Field id="instructions" type="label" fontSize="small">
+                <Label>Fires once when the door sensor shows the door opened after a finished cycle, which means the load has been taken out. Needs the appliance's door sensor setting.</Label>
+            </Field>
+            <Field id="applianceDevice" type="menu">
+                <Label>Appliance:</Label>
+                <List class="indigo.devices" filter="self.applianceMonitor"/>
+            </Field>
+        </ConfigUI>
+    </Event>
+
+    <Event id="unloadReminder">
+        <Name>Appliance Monitor: Empty-It Reminder</Name>
+        <ConfigUI>
+            <Field id="instructions" type="label" fontSize="small">
+                <Label>Fires each time a reminder to empty the appliance is due, up to the most set for it, until the door is opened. Needs the door sensor and a reminder interval.</Label>
+            </Field>
+            <Field id="applianceDevice" type="menu">
+                <Label>Appliance:</Label>
+                <List class="indigo.devices" filter="self.applianceMonitor"/>
+            </Field>
+        </ConfigUI>
+    </Event>
+
 </Events>

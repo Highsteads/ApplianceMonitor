@@ -101,6 +101,7 @@ class FakeServer:
         self.plugins = {}
         # plugin_utils.log_startup_banner reads both of these, so showPluginInfo
         # cannot be exercised without them.
+        self.install_folder = "/nonexistent-fake-indigo"   # tests point it at tmp_path
         self.version    = "2025.2.0"
         self.apiVersion = "3.8"
 
@@ -114,7 +115,7 @@ class FakeServer:
         self.emails.append((address, subject, body))
 
     def getInstallFolderPath(self):
-        return "/tmp/fake-indigo"
+        return self.install_folder
 
 
 class FakeTriggerNamespace:
@@ -189,9 +190,10 @@ def _build_fake_indigo():
 # ==========================================================================
 
 @pytest.fixture
-def indigo_mod(monkeypatch):
+def indigo_mod(monkeypatch, tmp_path):
     """A fresh fake indigo per test, with plugin.py re-imported against it."""
     ind = _build_fake_indigo()
+    ind.server.install_folder = str(tmp_path)   # the learned-programmes file lands here
     monkeypatch.setitem(sys.modules, "indigo", ind)
     if SERVER_PLUGIN not in sys.path:
         sys.path.insert(0, SERVER_PLUGIN)

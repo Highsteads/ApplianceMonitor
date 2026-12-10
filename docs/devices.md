@@ -51,6 +51,31 @@ The three times marked **(epoch)** are stored as a count of seconds since 1 Janu
 
 With only a rate variable set, the cost is worked out at your import price, so if you have solar panels or a battery some of that energy may have cost you nothing. The two **House energy** settings fix that.
 
+### Programme and time remaining
+
+Only used where **Learn programmes and show time left** is ticked. Not yet proven on a real appliance.
+
+| Shown as | What it means |
+|---|---|
+| **Programme** | The programme the cycle under way has been recognised as, or blank while it is not clear. |
+| **Minutes Remaining (-1 unknown)** | Minutes left, worked out from the programme's usual length. -1 when no programme is recognised. |
+| **Expected Finish (epoch)** | When the cycle should end, as a time in seconds since 1 January 1970. 0 when unknown. |
+| **Progress (%)** | How far through the programme's usual length the cycle has got. |
+| **Programme Confidence (%)** | A rough guide to how closely the cycle matches the programme. |
+| **Last Cycle Programme** | The programme the last cycle was recognised as, once it was a known one. |
+| **Learned Programmes** and **Programme Summary** | How many programmes are known, and a line naming each with how often it has run and its usual length. |
+
+### The door
+
+Only used where a **Door sensor** is chosen. Not yet proven on a real appliance.
+
+| Shown as | What it means |
+|---|---|
+| **Door** | *open*, *closed*, or *unknown* when the sensor cannot be read. |
+| **Load Emptied** | True when the door was opened after the cycle finished. It goes back to false when the next cycle starts. |
+| **Load Emptied (epoch)** | When that happened. |
+| **Empty-it Reminders Sent** | How many reminders to empty it have gone out for the last cycle. |
+
 ### Alert flags
 
 | Shown as | What it means |

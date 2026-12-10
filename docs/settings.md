@@ -32,6 +32,12 @@ Open these by double-clicking an Appliance Monitor device in Indigo. A change ta
 
 The starting names are the ones my Shelly Direct plugin uses. For another meter, look at its device in Indigo to see what its readings are called.
 
+### Learning programmes
+
+| Setting | What it does | To start with |
+|---|---|---|
+| **Learn programmes and show time left** | Remembers each cycle's power pattern, groups cycles that look alike into programmes, and once a programme has run twice, names it while a later cycle runs and shows the minutes left. See [How it works](how-it-works.md). Not yet proven on a real appliance. | Unticked |
+
 ### Deciding when a cycle starts and ends
 
 | Setting | What it does | To start with |
@@ -49,6 +55,20 @@ The starting names are the ones my Shelly Direct plugin uses. For another meter,
 |---|---|---|
 | **Meter online state key** | The name of the meter's reading that says whether it can be reached. When it says the meter is offline, the appliance shows **off** and any socket reminder still to come is cancelled, as the [How it works](how-it-works.md) page explains. If your meter has no such reading, you can leave the name as it is. The plugin ignores a name the meter does not have, and says so once in the log when you save. Clear the box if you would rather switch the check off without that note. | `deviceOnline` |
 | **Treat the meter as faulty after silence of (min)** | Shows **meter silent** in red if the meter says it is online but has not been in touch for this long. It goes by the last time the meter reported successfully, or the last time one of its readings changed if Indigo has no record of that. Only use it with a meter that reports at regular times. One that only reports when a reading changes goes quiet whenever the appliance is off, and would then look faulty. 0 switches it off. | 0 |
+
+### The door sensor
+
+Not yet proven on a real appliance.
+
+| Setting | What it does | To start with |
+|---|---|---|
+| **Door sensor (optional)** | A contact sensor on the appliance's door. Leave it as none to ignore the door. It cannot be the appliance itself. | none |
+| **Door sensor state name** | The name of the sensor's reading that says whether the door is open. Indigo will not save a name the sensor does not have. | `onOffState` |
+| **Door is open when that state is** | Which value means open: true or on, or false or off. A reading that says *open* or *closed* in words is read as it says, whatever this is set to. | True or on |
+| **Remind me to empty it every (min)** | Needs a door sensor. After the cycle ends and the door-ready delay has passed, sends a reminder this often until the door is opened. 0 means no reminders. | 0 |
+| **Most reminders to send** | The most reminders for one cycle. The appliance stays in **doorWait** until the last has gone. | 3 |
+| **Notify on empty-it reminder** | Send the reminder by Pushover, and by email where that is switched on. The Empty-It Reminder trigger runs either way. | Ticked |
+| **Empty-it reminder title** | The title of the reminder. Blank gives "Empty the washing machine", with your name. | blank |
 
 ### Alert timings
 
@@ -93,4 +113,6 @@ When you click **Save**, the plugin checks the settings and Indigo will not clos
 - a run threshold of 0 or less, or an idle threshold that is not lower than it,
 - a socket-reminder delay that is not longer than the door-ready delay,
 - a cycle-length warning that is not longer than the debounce time,
+- a door sensor that does not exist, or the appliance as its own door sensor, or a state name the sensor does not have,
+- reminders to empty it without a door sensor, or a most-reminders figure below 1,
 - a negative number in any of the minutes or watts boxes.
