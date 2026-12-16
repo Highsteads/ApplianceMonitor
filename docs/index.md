@@ -18,6 +18,7 @@ The plugin only watches. It never switches anything on or off.
 - **Sends the alerts by Pushover or email, or both,** to one person or several, with titles you choose for each appliance.
 - **Records each cycle** — how long it ran, its highest power draw, the energy it used and, if you give it your electricity price, what it cost.
 - **Runs your own triggers** when a cycle starts, when the door is ready, when the socket reminder is due, and when a cycle runs for far longer than it should.
+- **Watches a fridge or freezer,** and tells you when it runs far longer than usual, stops running, works much harder than usual over a day, or its plug is switched off.
 - **Keeps an eye on the meter,** so a meter that has been deleted, renamed, switched off or has gone quiet is reported rather than read as an appliance doing nothing.
 
 ## Where to go next
@@ -26,6 +27,7 @@ The plugin only watches. It never switches anything on or off.
 |---|---|
 | Install the plugin and set up your first appliance | [Getting started](getting-started.md) |
 | Know what each appliance shows in Indigo | [Your appliances](devices.md) |
+| Watch a fridge or freezer | [Fridges and freezers](fridges-and-freezers.md) |
 | Understand how the plugin decides a cycle has started and finished | [How it works](how-it-works.md) |
 | Set up Pushover and email alerts, and see what they say | [Notifications](notifications.md) |
 | Run your own actions when a cycle starts or finishes | [Actions and triggers](actions-and-triggers.md) |

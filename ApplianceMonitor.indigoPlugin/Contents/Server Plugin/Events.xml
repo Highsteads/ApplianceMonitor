@@ -85,4 +85,30 @@
         </ConfigUI>
     </Event>
 
+    <Event id="coolingProblem">
+        <Name>Fridge or Freezer: Problem</Name>
+        <ConfigUI>
+            <Field id="instructions" type="label" fontSize="small">
+                <Label>Fires when a fridge or freezer starts running far longer than usual, stops running, works much harder than usual, or its plug is switched off. A meter that cannot be read fires it only when that appliance's "Tell me when its meter cannot be read" box is ticked.</Label>
+            </Field>
+            <Field id="applianceDevice" type="menu">
+                <Label>Fridge or freezer:</Label>
+                <List class="indigo.devices" filter="self.coolingMonitor"/>
+            </Field>
+        </ConfigUI>
+    </Event>
+
+    <Event id="coolingRecovered">
+        <Name>Fridge or Freezer: Back to Normal</Name>
+        <ConfigUI>
+            <Field id="instructions" type="label" fontSize="small">
+                <Label>Fires when a problem that fired "Fridge or Freezer: Problem" has ended.</Label>
+            </Field>
+            <Field id="applianceDevice" type="menu">
+                <Label>Fridge or freezer:</Label>
+                <List class="indigo.devices" filter="self.coolingMonitor"/>
+            </Field>
+        </ConfigUI>
+    </Event>
+
 </Events>

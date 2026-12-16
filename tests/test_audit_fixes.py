@@ -17,7 +17,7 @@ import sys
 
 import pytest
 
-from conftest import FakeDevice, SERVER_PLUGIN
+from conftest import SERVER_PLUGIN
 from test_door_sensor import (clock, door, fitted, tick, run_to_door_wait,  # noqa: F401
                               minutes_after_finish, events, reminded)
 from test_programme_learning import (learner, run_minutes, stop_power,  # noqa: F401

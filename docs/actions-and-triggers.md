@@ -18,6 +18,8 @@ The plugin has six events you can build Indigo triggers on, for anything beyond 
 | **Appliance Monitor: Emptied (door opened after cycle)** | Once, when the door sensor shows the door opened after a finished cycle. Needs a door sensor. |
 | **Appliance Monitor: Empty-It Reminder** | Each time a reminder to empty the appliance is due, up to the most set, until the door is opened. Needs a door sensor and a reminder interval. |
 
+A fridge or freezer has two more, **Fridge or Freezer: Problem** and **Fridge or Freezer: Back to Normal**, described on the [Fridges and freezers](fridges-and-freezers.md) page.
+
 These run whether or not you have ticked the matching Pushover and email alerts.
 
 To use one, create a new trigger, set its type to **Appliance Monitor**, choose the event, and pick the appliance in **Appliance**. Then add whatever you want to happen.
@@ -50,4 +52,4 @@ Removes one learned programme, or all of them, so the appliance learns afresh. C
 
 ### Send Test Notification
 
-Sends a test message by Pushover, and by email if the appliance has email switched on, using the appliance's own recipients and settings. The Event Log says how many people each channel reached. The appliance's state is not touched. The [Notifications](notifications.md) page has more on the alerts.
+Sends a test message by Pushover, and by email if the appliance has email switched on, using the appliance's own recipients and settings. The Event Log says how many people each channel reached. It works on a fridge or freezer too. The appliance's state is not touched. The [Notifications](notifications.md) page has more on the alerts.

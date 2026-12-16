@@ -16,7 +16,7 @@
         </ConfigUI>
     </Action>
 
-    <Action id="sendTestNotification" deviceFilter="self.applianceMonitor" uiPath="ApplianceActions">
+    <Action id="sendTestNotification" deviceFilter="self" uiPath="ApplianceActions">
         <Name>Send Test Notification</Name>
         <CallbackMethod>actionSendTestNotification</CallbackMethod>
         <ConfigUI>

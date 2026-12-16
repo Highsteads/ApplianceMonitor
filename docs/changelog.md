@@ -7,6 +7,21 @@ nav_order: 10
 
 The newest version is at the top.
 
+## 1.15.0 — 16 December 2026
+
+**Fridges and freezers.** A new device type, **Fridge or Freezer Monitor**, watches the plug a fridge or freezer is plugged into and counts its compressor's runs. Once it has learned what is usual from five whole days, it tells you when:
+
+- the compressor has been running far longer than usual without a break (a door left open),
+- it has not switched on for hours (it may have stopped cooling),
+- over the last day it has worked much harder than usual (a worn door seal, dusty coils or a warm room),
+- its plug is switched off.
+
+There is one message when a problem starts and one when it is over. Two new triggers, **Fridge or Freezer: Problem** and **Fridge or Freezer: Back to Normal**, and **Send Test Notification** now works on it too. Time it could not watch, because the plug went quiet or Indigo was stopped, is never counted. The [Fridges and freezers](fridges-and-freezers.md) page explains it all.
+
+**Not yet proven beyond one fridge-freezer.** It was checked against six weeks of readings from one fridge-freezer on a Third Reality Zigbee plug, where it raised no false alarm. Other fridges, freezers and plugs are not yet proven; if you try it, please report how it gets on.
+
+Washing machines and other appliances are unchanged.
+
 ## 1.14.0 — 10 December 2026
 
 Two new options, both off until you set them. An existing appliance behaves exactly as before.

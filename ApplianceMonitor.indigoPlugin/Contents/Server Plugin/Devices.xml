@@ -444,4 +444,216 @@
         <UiDisplayStateId>cycleState</UiDisplayStateId>
     </Device>
 
+    <!-- ============================================================
+         Fridge or Freezer Monitor (coolingMonitor, 1.15.0)
+
+         Watches the power of the plug a fridge or freezer is plugged
+         into, counts the compressor's runs, learns what is usual from
+         whole days, and says when it runs far too long, stops running,
+         or works harder than usual. Logic in cooling.py.
+         ============================================================ -->
+    <Device type="custom" id="coolingMonitor">
+        <Name>Fridge or Freezer Monitor</Name>
+        <ConfigUI>
+
+            <Field id="instructions" type="label" fontSize="small">
+                <Label>Pick the plug or meter the fridge or freezer is plugged into. It learns how the appliance usually runs over five whole days, then tells you when it runs far longer than usual (a door left open), stops running (it may have stopped cooling), or works much harder than usual over a day (a worn door seal, dusty coils or a warm room).</Label>
+            </Field>
+
+            <Field id="sourceDeviceId" type="menu">
+                <Label>Plug or meter:</Label>
+                <List class="indigo.devices"/>
+            </Field>
+
+            <Field id="sourceStateKey" type="textfield" defaultValue="">
+                <Label>Power state name:</Label>
+            </Field>
+            <Field id="label_sourceStateKey_info" type="label">
+                <Label>Leave blank to use the first of powerWatts, power or curEnergyLevel the meter has. Type a state name if your meter calls its watts something else.</Label>
+            </Field>
+
+            <Field id="runThresholdWatts" type="textfield" defaultValue="20">
+                <Label>Running above (W):</Label>
+            </Field>
+            <Field id="label_runThresholdWatts_info" type="label">
+                <Label>The compressor counts as running while the power is at or above this. Most fridges and freezers draw 50 to 150 W while running and a few watts while resting, so 20 W suits most.</Label>
+            </Field>
+
+            <Field id="separator1" type="separator"/>
+
+            <Field id="longRunMinutes" type="textfield" defaultValue="0">
+                <Label>Warn of a run longer than (min):</Label>
+            </Field>
+            <Field id="quietMinutes" type="textfield" defaultValue="0">
+                <Label>Warn of no run for (min):</Label>
+            </Field>
+            <Field id="label_limits_info" type="label">
+                <Label>0 works them out: a run four times its usual length or twice its usual longest run (never under an hour), and no run for four times its usual rest (never under two hours). While it is still learning they are two hours and three hours. The first run after watching starts again is allowed three hours, as a warm fridge cools down.</Label>
+            </Field>
+
+            <Field id="harderPercent" type="textfield" defaultValue="40">
+                <Label>Working harder by (%):</Label>
+            </Field>
+            <Field id="label_harderPercent_info" type="label">
+                <Label>Warn when over the last day it ran this much more of the time than usual, and at least 8 points more (with 40, a fridge usually on 30% of the time is warned of at 42%). It is not warned of again until it drops back near its usual.</Label>
+            </Field>
+
+            <Field id="sourceStaleMinutes" type="textfield" defaultValue="60">
+                <Label>Meter silent after (min):</Label>
+            </Field>
+            <Field id="label_sourceStaleMinutes_info" type="label">
+                <Label>Time when the meter has said nothing for this long is not counted, so a meter that has stopped reporting is never taken for a fridge that has stopped. 0 turns the check off.</Label>
+            </Field>
+
+            <Field id="separator2" type="separator"/>
+
+            <Field id="pushoverHeader" type="label" fontColor="darkgray">
+                <Label>Messages (Pushover, and email when addresses are set below)</Label>
+            </Field>
+            <Field id="notifyProblems" type="checkbox" defaultValue="true">
+                <Label>Tell me about a problem:</Label>
+            </Field>
+            <Field id="notifyRecovered" type="checkbox" defaultValue="true">
+                <Label>Tell me when it is over:</Label>
+            </Field>
+            <Field id="notifyMeterFault" type="checkbox" defaultValue="false">
+                <Label>Tell me when its meter cannot be read:</Label>
+            </Field>
+            <Field id="friendlyName" type="textfield" defaultValue="">
+                <Label>Name in messages:</Label>
+            </Field>
+            <Field id="label_friendlyName_info" type="label">
+                <Label>How messages name it, after "the" (for example "fridge-freezer"). Blank uses the device name.</Label>
+            </Field>
+            <Field id="pushoverPriority" type="menu" defaultValue="0">
+                <Label>Pushover priority:</Label>
+                <List>
+                    <Option value="-2">No notification</Option>
+                    <Option value="-1">Silent</Option>
+                    <Option value="0">Normal</Option>
+                    <Option value="1">High</Option>
+                    <Option value="2">Emergency</Option>
+                </List>
+            </Field>
+            <Field id="pushoverSound" type="textfield" defaultValue="vibrate">
+                <Label>Pushover sound:</Label>
+            </Field>
+            <Field id="pushoverUserToken" type="textfield" defaultValue="">
+                <Label>Pushover user key (optional):</Label>
+            </Field>
+            <Field id="pushoverAlsoNotify" type="textfield" defaultValue="">
+                <Label>Also notify (user keys):</Label>
+            </Field>
+            <Field id="label_pushoverAlsoNotify_info" type="label">
+                <Label>Blank user key sends to the Pushover plugin's own user. Extra user keys, separated by commas, each get a copy.</Label>
+            </Field>
+
+            <Field id="separator3" type="separator"/>
+
+            <Field id="emailEnabled" type="checkbox" defaultValue="true">
+                <Label>Email as well:</Label>
+            </Field>
+            <Field id="emailRecipients" type="textfield" defaultValue="">
+                <Label>Email to:</Label>
+            </Field>
+            <Field id="label_emailRecipients_info" type="label">
+                <Label>Addresses separated by commas. Blank sends no email.</Label>
+            </Field>
+
+        </ConfigUI>
+        <States>
+            <State id="status">
+                <ValueType>String</ValueType>
+                <TriggerLabel>Status changes</TriggerLabel>
+                <ControlPageLabel>Status</ControlPageLabel>
+            </State>
+            <State id="health">
+                <ValueType>String</ValueType>
+                <TriggerLabel>Health changes (learning, ok, runningLong, notRunning, workingHarder, plugOff, meterFault)</TriggerLabel>
+                <ControlPageLabel>Health</ControlPageLabel>
+            </State>
+            <State id="healthText">
+                <ValueType>String</ValueType>
+                <TriggerLabel>Health in words changes</TriggerLabel>
+                <ControlPageLabel>Health in Words</ControlPageLabel>
+            </State>
+            <State id="runState">
+                <ValueType>String</ValueType>
+                <TriggerLabel>Compressor running or resting changes</TriggerLabel>
+                <ControlPageLabel>Compressor</ControlPageLabel>
+            </State>
+            <State id="currentWatts">
+                <ValueType>Number</ValueType>
+                <TriggerLabel>Power (W) changes</TriggerLabel>
+                <ControlPageLabel>Power</ControlPageLabel>
+            </State>
+            <State id="runStartedAt">
+                <ValueType>Integer</ValueType>
+                <TriggerLabel>Run started at (epoch, 0 when resting) changes</TriggerLabel>
+                <ControlPageLabel>Run Started At</ControlPageLabel>
+            </State>
+            <State id="lastRunEndedAt">
+                <ValueType>Integer</ValueType>
+                <TriggerLabel>Last run ended at (epoch) changes</TriggerLabel>
+                <ControlPageLabel>Last Run Ended At</ControlPageLabel>
+            </State>
+            <State id="lastRunMinutes">
+                <ValueType>Number</ValueType>
+                <TriggerLabel>Last run length (minutes) changes</TriggerLabel>
+                <ControlPageLabel>Last Run Minutes</ControlPageLabel>
+            </State>
+            <State id="onPercentLast24h">
+                <ValueType>Number</ValueType>
+                <TriggerLabel>Share of the last day running (%, -1 not known) changes</TriggerLabel>
+                <ControlPageLabel>Running Last Day (%)</ControlPageLabel>
+            </State>
+            <State id="runsLast24h">
+                <ValueType>Integer</ValueType>
+                <TriggerLabel>Runs in the last day (-1 not known) changes</TriggerLabel>
+                <ControlPageLabel>Runs Last Day</ControlPageLabel>
+            </State>
+            <State id="typicalOnPercent">
+                <ValueType>Number</ValueType>
+                <TriggerLabel>Usual share of the day running (%) changes</TriggerLabel>
+                <ControlPageLabel>Usual Running (%)</ControlPageLabel>
+            </State>
+            <State id="typicalRunsPerDay">
+                <ValueType>Number</ValueType>
+                <TriggerLabel>Usual runs a day changes</TriggerLabel>
+                <ControlPageLabel>Usual Runs a Day</ControlPageLabel>
+            </State>
+            <State id="typicalRunMinutes">
+                <ValueType>Number</ValueType>
+                <TriggerLabel>Usual run length (minutes) changes</TriggerLabel>
+                <ControlPageLabel>Usual Run Minutes</ControlPageLabel>
+            </State>
+            <State id="typicalRestMinutes">
+                <ValueType>Number</ValueType>
+                <TriggerLabel>Usual rest between runs (minutes) changes</TriggerLabel>
+                <ControlPageLabel>Usual Rest Minutes</ControlPageLabel>
+            </State>
+            <State id="daysLearned">
+                <ValueType>Integer</ValueType>
+                <TriggerLabel>Whole days learned changes</TriggerLabel>
+                <ControlPageLabel>Days Learned</ControlPageLabel>
+            </State>
+            <State id="longRunLimitMinutes">
+                <ValueType>Integer</ValueType>
+                <TriggerLabel>Long-run limit (minutes) changes</TriggerLabel>
+                <ControlPageLabel>Long Run Limit</ControlPageLabel>
+            </State>
+            <State id="notifiedProblem">
+                <ValueType>String</ValueType>
+                <TriggerLabel>Problem last told about changes (blank when none)</TriggerLabel>
+                <ControlPageLabel>Problem Last Told About</ControlPageLabel>
+            </State>
+            <State id="quietLimitMinutes">
+                <ValueType>Integer</ValueType>
+                <TriggerLabel>Not-running limit (minutes) changes</TriggerLabel>
+                <ControlPageLabel>Not Running Limit</ControlPageLabel>
+            </State>
+        </States>
+        <UiDisplayStateId>status</UiDisplayStateId>
+    </Device>
+
 </Devices>

@@ -1,8 +1,8 @@
 # Appliance Monitor for Indigo
 
-**Know when the washing is done, from the power the machine draws.**
+**Know when the washing is done, and when the fridge is in trouble, from the power they draw.**
 
-**Version:** 1.14.0 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later, and a plug or meter that reports watts
+**Version:** 1.15.0 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later, and a plug or meter that reports watts
 
 **[Read the full guide](https://highsteads.github.io/ApplianceMonitor/)** — setting up, what everything means, and what to do when something goes wrong.
 
@@ -17,6 +17,7 @@ This plugin lets [Indigo](https://www.indigodomo.com) tell you when a washing ma
 - **Sends the alerts by Pushover or email, or both,** to one person or several, with titles you choose for each appliance.
 - **Learns the programmes your appliance runs and shows how long is left** (switch it on per appliance). Once a programme has run twice, a later cycle of it is recognised partway through, and the appliance shows its name, the minutes remaining and the expected finish time. *Built from the documents, not yet proven on a real appliance.*
 - **Follows a door sensor, if you have one fitted,** to see when the door is opened after a finished cycle (the load is out), and can repeat a reminder to empty it until then. *Built from the documents, not yet proven on a real appliance.*
+- **Watches a fridge or freezer** (a separate device type), learns how often and how long its compressor usually runs, and tells you when it runs far longer than usual (a door left open), stops running, works much harder than usual over a day (a worn seal or dusty coils), or its plug is switched off. *Checked against six weeks of one fridge-freezer's readings; other fridges and plugs not yet proven.*
 - **Records each cycle** — how long it ran, its highest power draw, the energy it used and, if you give it your electricity price, what it cost.
 - **Runs your own triggers** when a cycle starts, when the door is ready, when the socket reminder is due, and when a cycle runs far longer than it should.
 - **Does not mistake a pause for the end.** The power has to stay low for a few minutes before a cycle counts as finished, so a rest between rinse and spin is not taken as the end of the wash.
@@ -42,6 +43,8 @@ Any Indigo device that reports an appliance's power in watts. I use Shelly plugs
 The [full guide](https://highsteads.github.io/ApplianceMonitor/) goes through each step, explains every setting, and shows how to tune the thresholds for other appliances.
 
 ## What's new
+
+**v1.15.0** — Fridge and freezer health. A new device type, **Fridge or Freezer Monitor**, watches the plug a fridge or freezer is plugged into. After learning what is usual over five whole days, it tells you when the compressor runs far longer than usual (a door left open), has not run for hours (it may have stopped cooling), has worked much harder than usual over the last day (a worn door seal, dusty coils or a warm room), or its plug is switched off, with one message when a problem starts and one when it is over. Two new triggers, Fridge or Freezer: Problem and Back to Normal. Checked against six weeks of readings from one fridge-freezer on a Zigbee plug, with no false alarm; other fridges, freezers and plugs are not yet proven. Washing machines and other appliances are unchanged.
 
 **v1.14.0** — Two new options, both off until you set them, so an existing appliance behaves as before. **Learn programmes** remembers the power pattern of each cycle, groups cycles that look alike, and shows the programme and the minutes left once it has seen that programme twice; the finished alert names it. A **door sensor** setting shows whether the door is open, notes when it is opened after a cycle (the load is out), and can remind you every so often to empty the appliance, up to a number you set. Two new triggers, Emptied and Empty-It Reminder, and two new actions, Name Programme and Forget Programme. Neither is yet proven on a real appliance: the recognition was checked against two real washing machine cycles recorded in the Indigo history, and the door sensor from the documents only.
 

@@ -6,8 +6,17 @@
 #              notifications directly and also fires three Indigo custom
 #              events: cycleStarted, doorReady, socketReminder.
 # Author:      CliveS & Claude Opus 5, Claude Opus 5.5, Claude Fable 5.2, Claude Sonnet 5.5
-# Date:        10-12-2026
-# Version:     1.14.0
+# Date:        16-12-2026
+# Version:     1.15.0
+#
+# v1.15.0 (16-12-2026): fridge and freezer health. A new device type,
+#   Fridge or Freezer Monitor (coolingMonitor), watches a fridge or freezer's
+#   plug, counts the compressor's runs, learns what is usual from whole days
+#   and says when it runs far too long, stops running, works harder than usual,
+#   or its plug is switched off. Logic in cooling.py; history in
+#   Preferences/Plugins/<bundle id>/cooling.json. New events coolingProblem and
+#   coolingRecovered; Send Test Notification works on it too. Washing machines
+#   and the rest are unchanged. Full notes in docs/changelog.md.
 #
 # v1.14.0 (10-12-2026): programme learning with time remaining, and a door
 # sensor. Both are off until their settings are filled in, so an existing
@@ -302,6 +311,9 @@ try:
 except ImportError:
     install_timestamp_filter = None
 import programmes
+import cooling
+import json
+import threading
 
 
 # ============================================================
@@ -309,7 +321,7 @@ import programmes
 # ============================================================
 
 PLUGIN_ID       = "com.clives.indigoplugin.appliancemonitor"
-PLUGIN_VERSION  = "1.14.0"
+PLUGIN_VERSION  = "1.15.0"
 PUSHOVER_PLUGIN = "io.thechad.indigoplugin.pushover"
 TICK_SECONDS    = 20
 
@@ -344,6 +356,11 @@ CYCLE_STATE_VERSION    = 1
 # A persistent source fault (missing device, missing state key) is logged once
 # when it starts and then at most this often, rather than on every 20 s tick.
 FAULT_REPEAT_SECONDS   = 3600
+# Fridge and freezer health (1.15.0), device type coolingMonitor.
+COOLING_TYPE           = "coolingMonitor"
+COOLING_SAVE_SECONDS   = 300          # history saved at most every five minutes
+COOLING_POWER_KEYS     = ("powerWatts", "power", "curEnergyLevel")   # tried in turn when blank
+COOLING_DEFAULT_STALE  = 60           # minutes the meter may say nothing
 
 
 # ============================================================
@@ -796,6 +813,11 @@ class Plugin(indigo.PluginBase):
         self.door_rt         = {}   # {dev.id: {"prev": "open"|"closed"|None, "opened_finishing": bool,
                                     #           "fault": epoch of last door-sensor warning}}
         self.noted           = set()  # (dev.id, feature) already told "not yet proven"
+        self.cool_devices    = {}   # {dev.id: True} - fridges and freezers watched (1.15.0)
+        self.cool_hist       = {}   # {dev.id: cooling.History}
+        self.cool_file_read  = False
+        self.cool_saved      = 0.0  # when the history file was last written
+        self.cool_lock       = threading.Lock()   # cool_hist is changed from Indigo's threads too
         self.timestamp_enabled = _as_bool(pluginPrefs.get("timestampEnabled"), True)
 
         if install_timestamp_filter:
@@ -813,6 +835,7 @@ class Plugin(indigo.PluginBase):
         self.logger.info("Appliance Monitor started")
 
     def shutdown(self):
+        self._cool_save(force=True)
         self.logger.info("Appliance Monitor stopped")
 
     def closedPrefsConfigUi(self, valuesDict, userCancelled):
@@ -825,6 +848,9 @@ class Plugin(indigo.PluginBase):
     # --------------------------------------------------------
 
     def deviceStartComm(self, dev):
+        if getattr(dev, "deviceTypeId", "") == COOLING_TYPE:
+            self._cool_start(dev)
+            return
         self.logger.info(f"Watching appliance: {dev.name}")
         # New states in v1.2 (lastCyclePeakWatts, lastCycleEnergyKwh) won't
         # appear on devices created before v1.2 until first written —
@@ -899,11 +925,25 @@ class Plugin(indigo.PluginBase):
             self.logger.exception(f"[{dev.name}] could not remove its learned programmes")
         self.trace.pop(dev.id, None)
         try:
+            self._cool_file()
+            self.cool_devices.pop(dev.id, None)
+            with self.cool_lock:
+                gone = self.cool_hist.pop(dev.id, None) is not None
+            if gone:
+                self._cool_save(force=True)
+        except Exception:
+            self.logger.exception(f"[{dev.name}] could not remove its fridge history")
+        try:
             super().deviceDeleted(dev)
         except AttributeError:
             pass
 
     def deviceStopComm(self, dev):
+        if self.cool_devices.pop(dev.id, None) is not None:
+            self._cool_save(force=True)
+            self.source_faults.pop(dev.id, None)
+            self.logger.info(f"Stopped watching: {dev.name}")
+            return
         self.devices.pop(dev.id, None)
         self.runtime.pop(dev.id, None)
         self.trace.pop(dev.id, None)
@@ -925,6 +965,8 @@ class Plugin(indigo.PluginBase):
         return any(oldDevice.pluginProps.get(k) != newDevice.pluginProps.get(k) for k in keys)
 
     def validateDeviceConfigUi(self, valuesDict, typeId, devId):
+        if typeId == COOLING_TYPE:
+            return self._cool_validate(valuesDict, devId)
         errors = indigo.Dict()
         src_id = _i(valuesDict.get("sourceDeviceId"), 0)
         if src_id == 0 or src_id not in indigo.devices:
@@ -1238,6 +1280,307 @@ class Plugin(indigo.PluginBase):
         self._send_email(dev, title, body)
 
     # --------------------------------------------------------
+    # Fridge and freezer health (1.15.0)
+    # --------------------------------------------------------
+
+    def _cool_path(self):
+        return _os.path.join(indigo.server.getInstallFolderPath(), "Preferences",
+                             "Plugins", PLUGIN_ID, "cooling.json")
+
+    def _cool_file(self):
+        """Read the history file once. A damaged file or entry is dropped with a
+        warning: the appliance starts learning again rather than failing."""
+        if self.cool_file_read:
+            return
+        self.cool_file_read = True
+        path = self._cool_path()
+        if not _os.path.exists(path):
+            return
+        try:
+            with open(path, encoding="utf-8") as fh:
+                data = json.load(fh)
+            devices = data.get("devices") if isinstance(data, dict) else None
+            if not isinstance(devices, dict):
+                raise ValueError("no devices table")
+        except Exception:
+            bad = path + ".bad"
+            try:
+                _os.replace(path, bad)
+            except Exception:
+                bad = None
+            self.logger.warning("The fridge and freezer history file could not be read, so "
+                                "each one starts learning again."
+                                + (f" The damaged file was kept as {bad}." if bad else ""))
+            return
+        for key, entry in devices.items():
+            try:
+                self.cool_hist[int(key)] = cooling.History.from_dict(entry)
+            except Exception:
+                self.logger.warning(f"The fridge or freezer history for device {key} was "
+                                    f"damaged and has been dropped.")
+
+    def _cool_hist_for(self, dev_id):
+        self._cool_file()
+        with self.cool_lock:
+            hist = self.cool_hist.get(dev_id)
+            if hist is None:
+                hist = cooling.History()
+                self.cool_hist[dev_id] = hist
+        return hist
+
+    def _cool_save(self, force=False):
+        """Write the history, at most every five minutes unless forced."""
+        if not self.cool_hist and not force:
+            return
+        now = time.time()
+        if not force and now - self.cool_saved < COOLING_SAVE_SECONDS:
+            return
+        self.cool_saved = now
+        if not self.cool_file_read:
+            return      # nothing was ever read or recorded, so nothing to write
+        path = self._cool_path()
+        try:
+            with self.cool_lock:
+                for hist in self.cool_hist.values():
+                    hist.prune(now)
+                devices = {str(k): v.to_dict() for k, v in self.cool_hist.items()}
+            _os.makedirs(_os.path.dirname(path), exist_ok=True)
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump({"version": 1, "devices": devices}, fh)
+            _os.replace(tmp, path)
+        except Exception:
+            self.logger.exception("could not save the fridge and freezer history")
+
+    def _cool_start(self, dev):
+        self.logger.info(f"Watching fridge or freezer: {dev.name}")
+        try:
+            dev.stateListOrDisplayStateIdChanged()
+            dev = indigo.devices[dev.id]
+        except Exception:
+            self.logger.debug("could not refresh the state list", exc_info=True)
+        if dev.states.get("health") not in cooling.HEALTH_VALUES:
+            _write_state(dev, "health", value="learning")
+            _write_state(dev, "status", value="Learning")
+        self._cool_hist_for(dev.id)
+        self.cool_devices[dev.id] = True
+        if (dev.id, "cooling") not in self.noted:
+            self.noted.add((dev.id, "cooling"))
+            self.logger.info(
+                f"[{dev.name}] fridge and freezer watching was built and checked against six "
+                f"weeks of readings from one fridge-freezer on a Zigbee plug. Other fridges, "
+                f"freezers and meters are not yet proven, so please report how it gets on.")
+
+    @staticmethod
+    def _cool_power_key(src, props):
+        """The meter's state that reports watts: the one named, or the first of
+        the usual names the meter has. None when there is none."""
+        named = (props.get("sourceStateKey") or "").strip()
+        if named:
+            return named if named in src.states else None
+        for key in COOLING_POWER_KEYS:
+            if key in src.states:
+                return key
+        return None
+
+    def _cool_read(self, dev):
+        """(watts, plug_on, fault) for this tick. fault is None or
+        (key, log message, short text) for _set_source_fault."""
+        props = dev.pluginProps
+        src_id = _i(props.get("sourceDeviceId"), 0)
+        if src_id == 0 or src_id not in indigo.devices:
+            return None, None, ("missing-device",
+                                f"[{dev.name}] the power meter it watches is not chosen or no "
+                                f"longer exists (device id {src_id}). Open its settings and pick one.",
+                                "no source device")
+        src = indigo.devices[src_id]
+        key = self._cool_power_key(src, props)
+        if key is None:
+            keys = sorted(str(k) for k in src.states.keys() if not str(k).endswith(".ui"))
+            named = (props.get("sourceStateKey") or "").strip()
+            what = f"no state called '{named}'" if named else "no power reading it recognises"
+            return None, None, (f"missing-state:{named}",
+                                f"[{dev.name}] meter '{src.name}' has {what}. Available states: "
+                                f"{', '.join(keys[:12]) or '(none)'}",
+                                "no power state")
+        if "deviceOnline" in src.states and not _as_bool(src.states.get("deviceOnline"), True):
+            return None, None, ("offline",
+                                f"[{dev.name}] meter '{src.name}' says it is offline.",
+                                "meter offline")
+        stale_s = _i(props.get("sourceStaleMinutes", COOLING_DEFAULT_STALE), COOLING_DEFAULT_STALE) * 60
+        if stale_s > 0:
+            silence = _source_silence_seconds(src, now=datetime.fromtimestamp(time.time()))
+            if silence is not None and silence >= stale_s:
+                return None, None, ("stale-source",
+                                    f"[{dev.name}] meter '{src.name}' has not reported for "
+                                    f"{silence / 60:.0f} min (limit {stale_s // 60} min), so the "
+                                    f"time is not counted.",
+                                    "meter silent")
+        watts = _f(src.states.get(key), None)
+        if watts is None or not math.isfinite(watts):
+            return None, None, (f"bad-value:{key}",
+                                f"[{dev.name}] meter '{src.name}' state '{key}' is not a number "
+                                f"({src.states.get(key)!r}).",
+                                "unreadable power")
+        plug_on = None
+        # Only a switch's on/off says the power is cut. A sensor's onOffState
+        # can mean "drawing power", which is off whenever the fridge rests.
+        relay_types = tuple(t for t in (getattr(indigo, "RelayDevice", None),
+                                        getattr(indigo, "DimmerDevice", None)) if t)
+        if relay_types and isinstance(src, relay_types) and "onOffState" in src.states:
+            plug_on = _as_bool(src.states.get("onOffState"), True)
+        return watts, plug_on, None
+
+    def _cool_tick(self, dev):
+        props = dev.pluginProps
+        now = time.time()
+        if dev.id not in self.cool_devices:
+            return
+        hist = self._cool_hist_for(dev.id)
+        watts, plug_on, fault = self._cool_read(dev)
+        if fault is not None:
+            self._set_source_fault(dev, *fault)
+        else:
+            self._clear_source_fault(dev)
+            if plug_on is not False:
+                # While the plug is off the fridge is not being watched cooling:
+                # the time is left out, and watching starts afresh when it is on.
+                run_w = _f(props.get("runThresholdWatts"), 20.0)
+                event = hist.observe(now, watts, run_w if run_w > 0 else 20.0)
+                if event and self.debug:
+                    self.logger.debug(f"[{dev.name}] compressor {event[0]}")
+        base = cooling.baseline(hist, now)
+        before = dev.states.get("health")
+        health, facts = cooling.verdict(
+            hist, now, base,
+            plug_on=plug_on, meter_ok=fault is None, prev=hist.last_health,
+            long_run_minutes=_i(props.get("longRunMinutes") or 0, 0),
+            quiet_minutes=_i(props.get("quietMinutes") or 0, 0),
+            harder_percent=_i(props.get("harderPercent") or 40, 40))
+        if health != "meterFault":
+            hist.last_health = health
+        name = _friendly_name(dev)
+        self._cool_write_states(dev, hist, now, watts, health, facts, name)
+        if health != before:
+            text = cooling.describe(name, health, facts)
+            words = cooling.short_status(health, facts)
+            if health in cooling.PROBLEMS:
+                log(f"{dev.name}: {words.lower()}. {text}", level="WARNING")
+            else:
+                log(f"{dev.name}: {words}. {text}")
+        self._cool_notify(dev, health, facts, name)
+
+    def _cool_write_states(self, dev, hist, now, watts, health, facts, name):
+        day = facts.get("day") or {}
+        base = facts.get("base") or {}
+        put = self._set_if_changed
+        put(dev, "health", health)
+        put(dev, "status", cooling.short_status(health, facts))
+        put(dev, "healthText", cooling.describe(name, health, facts))
+        if watts is None:
+            put(dev, "runState", "unknown")
+        else:
+            put(dev, "runState", "running" if hist.open is not None else "resting")
+            put(dev, "currentWatts", round(watts, 1), f"{watts:.1f} W")
+        put(dev, "runStartedAt", int(hist.open or 0))
+        last = next((r for r in reversed(hist.runs)), None)
+        put(dev, "lastRunEndedAt", int(last[1]) if last else 0)
+        if last and not last[2]:
+            put(dev, "lastRunMinutes", round((last[1] - last[0]) / 60.0, 1))
+        known = day.get("watched", 0) >= cooling.MIN_WINDOW_WATCHED and day.get("fraction") is not None
+        if known:
+            put(dev, "onPercentLast24h", round(day["fraction"] * 100, 1),
+                cooling.say_percent(day["fraction"]))
+            put(dev, "runsLast24h", int(day.get("runs") or 0))
+        else:
+            put(dev, "onPercentLast24h", -1, "not known yet")
+            put(dev, "runsLast24h", -1, "not known yet")
+        put(dev, "daysLearned", int(base.get("days") or 0))
+        if cooling.learned(base):
+            put(dev, "typicalOnPercent", round(base["fraction"] * 100, 1),
+                cooling.say_percent(base["fraction"]))
+            put(dev, "typicalRunsPerDay", round(base.get("runsPerDay") or 0, 1))
+            put(dev, "typicalRunMinutes", round((base.get("runSeconds") or 0) / 60.0, 1))
+            put(dev, "typicalRestMinutes", round((base.get("restSeconds") or 0) / 60.0, 1))
+        put(dev, "longRunLimitMinutes", int(round(facts.get("longLimit", 0) / 60.0)))
+        put(dev, "quietLimitMinutes", int(round(facts.get("quietLimit", 0) / 60.0)))
+
+    def _cool_notify(self, dev, health, facts, name):
+        """Tell about a problem once when it starts or changes, and once when it
+        is over. What was last told is kept in the notifiedProblem state, so a
+        restart, a passing meter fault or a repeat of the same verdict never
+        sends it again. A meter that cannot be read counts only when the box
+        for it is ticked or it has been silent longer than the fridge rests."""
+        props = dev.pluginProps
+        meter_too = _as_bool(props.get("notifyMeterFault"), False)
+        if health == "meterFault" and not (meter_too or facts.get("silentLong")):
+            return
+        last = dev.states.get("notifiedProblem") or ""
+        if last not in cooling.PROBLEMS:
+            last = ""
+        if health in cooling.PROBLEMS and health != last:
+            _write_state(dev, "notifiedProblem", value=health)
+            self._fire_event(dev, "coolingProblem")
+            send = _as_bool(props.get("notifyProblems", True), True)
+        elif health not in cooling.PROBLEMS and last:
+            _write_state(dev, "notifiedProblem", value="")
+            self._fire_event(dev, "coolingRecovered")
+            send = _as_bool(props.get("notifyRecovered", True), True)
+        else:
+            return
+        if not send:
+            return
+        try:
+            words = cooling.message(name, health, last, facts)
+        except Exception:
+            self.logger.exception(f"[{dev.name}] could not word the message")
+            words = None
+        if not words:
+            return
+        title, body = words
+        self._send_pushover(dev, title, body)
+        self._send_email(dev, title, body)
+
+    def _cool_validate(self, valuesDict, devId):
+        errors = indigo.Dict()
+        src_id = _i(valuesDict.get("sourceDeviceId"), 0)
+        if src_id == 0 or src_id not in indigo.devices:
+            errors["sourceDeviceId"] = "Pick the plug or meter the fridge or freezer is plugged into."
+        elif devId and src_id == _i(devId, 0):
+            errors["sourceDeviceId"] = "It cannot watch itself: pick the plug or meter."
+        else:
+            src = indigo.devices[src_id]
+            if self._cool_power_key(src, valuesDict) is None:
+                keys = ", ".join(sorted(str(k) for k in src.states.keys()
+                                        if not str(k).endswith(".ui"))[:12]) or "(none)"
+                named = (valuesDict.get("sourceStateKey") or "").strip()
+                errors["sourceStateKey"] = (
+                    f"'{src.name}' has no state called '{named}'. Available: {keys}" if named else
+                    f"'{src.name}' has no power reading under a usual name. Type the state that "
+                    f"reports watts. Available: {keys}")
+        if _f(valuesDict.get("runThresholdWatts"), -1) <= 0:
+            errors["runThresholdWatts"] = "Must be a positive number of watts."
+        for key in ("longRunMinutes", "quietMinutes", "sourceStaleMinutes"):
+            if _i(valuesDict.get(key) or 0, -1) < 0:
+                errors[key] = "Must be 0 or a whole number of minutes."
+        harder = _i(valuesDict.get("harderPercent") or 40, -1)
+        if harder < 10 or harder > 300:
+            errors["harderPercent"] = "Must be a whole number from 10 to 300."
+        bad_addrs = [
+            addr.strip()
+            for addr in (valuesDict.get("emailRecipients") or "").split(",")
+            if addr.strip() and ("@" not in addr or addr.strip().startswith("@")
+                                 or addr.strip().endswith("@"))
+        ]
+        if bad_addrs:
+            errors["emailRecipients"] = (
+                f"Not a valid email address: {', '.join(bad_addrs)}. Separate several "
+                f"addresses with commas.")
+        if errors:
+            return (False, valuesDict, errors)
+        return (True, valuesDict)
+
+    # --------------------------------------------------------
     # Main loop
     # --------------------------------------------------------
 
@@ -1250,6 +1593,15 @@ class Plugin(indigo.PluginBase):
                         self._tick_device(dev)
                     except Exception:
                         self.logger.exception(f"tick failed for device {dev_id}")
+                for dev_id in list(self.cool_devices.keys()):
+                    try:
+                        self._cool_tick(indigo.devices[dev_id])
+                    except Exception:
+                        self.logger.exception(f"tick failed for fridge or freezer {dev_id}")
+                try:
+                    self._cool_save()
+                except Exception:
+                    self.logger.exception("could not save the fridge and freezer history")
                 self.sleep(TICK_SECONDS)
         except self.StopThread:
             pass
@@ -2269,8 +2621,15 @@ class Plugin(indigo.PluginBase):
     # --------------------------------------------------------
 
     def menuDumpState(self, valuesDict=None, typeId=None):
+        for dev_id in self.cool_devices:
+            try:
+                dev = indigo.devices[dev_id]
+            except Exception:
+                continue
+            log(f"{dev.name}: {dev.states.get('status')}. {dev.states.get('healthText')}")
         if not self.devices:
-            log("No Appliance Monitor devices configured.")
+            if not self.cool_devices:
+                log("No Appliance Monitor devices configured.")
             return
         for dev_id in self.devices:
             dev = indigo.devices[dev_id]
@@ -2291,6 +2650,7 @@ class Plugin(indigo.PluginBase):
         extras = [
             ("Tick interval:", f"{TICK_SECONDS} s"),
             ("Tracked devices:", str(len(self.devices))),
+            ("Fridges and freezers:", str(len(self.cool_devices))),
             ("Timestamps in Log:", "ON" if self.timestamp_enabled else "OFF"),
         ]
         if log_startup_banner:
