@@ -573,7 +573,7 @@
                 <Label>Meter online state:</Label>
             </Field>
             <Field id="label_sourceOnlineStateKey_info" type="label">
-                <Label>The meter's state that says whether it is reachable (ShellyDirect calls it deviceOnline). When it reads false the meter counts as offline. A state the meter does not have is ignored. Clear the field to switch the check off.</Label>
+                <Label>The meter's state that says whether it is reachable (ShellyDirect calls it deviceOnline). When it reads false, offline or unavailable the meter counts as offline; a word that says neither counts as online. A state the meter does not have is ignored. Clear the field to switch the check off.</Label>
             </Field>
 
             <Field id="separator2" type="separator"/>

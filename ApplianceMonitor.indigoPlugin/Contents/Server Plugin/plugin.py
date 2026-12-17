@@ -6,8 +6,26 @@
 #              notifications directly and also fires three Indigo custom
 #              events: cycleStarted, doorReady, socketReminder.
 # Author:      CliveS & Claude Opus 5, Claude Opus 5.5, Claude Fable 5.2, Claude Sonnet 5.5
-# Date:        16-12-2026
-# Version:     1.15.0
+# Date:        17-12-2026
+# Version:     1.16.0
+#
+# v1.16.0 (17-12-2026): deep review fixes (65 confirmed findings, batches A
+#   and B, merged) and new actions. Fridge: a run must last a minute to end
+#   "Not running", so one blip no longer gives "running again" then "has not
+#   run" again; days spent working harder are not learned as normal; a
+#   compressor that hardly stops is not judged on run length; meter silence
+#   counts only while the plugin runs; Send by Pushover and a meter online
+#   state key (online words read as online). Appliances: a blank, unreadable
+#   or non-finite power reading is an "unreadable power" fault, never 0 W, so
+#   it cannot end a wash early; a red meter fault clears after a restart once
+#   the meter reads; doorWait needs two readings to start a cycle; a kWh
+#   counter that falls mid-cycle leaves the energy unrecorded; a long stop
+#   mid-cycle makes the length unknown and late door or socket reminders are
+#   dropped; off takes about a minute while finishing or waiting for the door.
+#   New: Finish Cycle Now action, Programme Recognised and Nearly Finished
+#   events, cycleElapsedMinutes, cycle and month counts with kWh and cost,
+#   notify-on-overrun option. Cycles under ten minutes are not learned as
+#   programmes. Full notes in docs/changelog.md.
 #
 # v1.15.0 (16-12-2026): fridge and freezer health. A new device type,
 #   Fridge or Freezer Monitor (coolingMonitor), watches a fridge or freezer's
@@ -323,7 +341,7 @@ import traceback
 # ============================================================
 
 PLUGIN_ID       = "com.clives.indigoplugin.appliancemonitor"
-PLUGIN_VERSION  = "1.15.0"
+PLUGIN_VERSION  = "1.16.0"
 PUSHOVER_PLUGIN = "io.thechad.indigoplugin.pushover"
 TICK_SECONDS    = 20
 

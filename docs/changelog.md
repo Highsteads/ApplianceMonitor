@@ -7,6 +7,33 @@ nav_order: 10
 
 The newest version is at the top.
 
+## 1.16.0 — 17 December 2026
+
+**Fixes from a deep review.** A review of the whole plugin found 65 faults, all now put right. The two that matter most:
+
+- A single blip of power, such as a compressor that tries to start and fails, could make a fridge-freezer that had stopped say it was *running again*, and then a while later that it *has not run* all over again. A run must now last a minute before **Not running** ends.
+- A blank or unreadable power reading was taken as 0 W, so a wash could be taken as finished while it was still running. It is now shown in red as **unreadable power** until the meter reads properly.
+
+Others: a red meter fault clears after a restart once the meter reads again; a kWh counter that goes backwards during a cycle leaves that cycle's energy unrecorded rather than wrong; days on which a fridge worked harder than usual are kept out of what it learns as normal, so a lasting fault is never taken as the new normal; time the plugin was not running is never counted as the meter being silent; and a fridge's meter that is switched off in Indigo is shown as a fault.
+
+**New.**
+
+- A **Finish Cycle Now** action ends and records a cycle that is stuck in running, for example behind a meter that never drops.
+- Two new triggers, **Appliance Monitor: Programme Recognised** and **Appliance Monitor: Nearly Finished** (about ten minutes before the end), for appliances that learn programmes. The expected finish is shown as a clock time and holds steady.
+- New states: the minutes the cycle has run so far, the cycles recorded, and the cycles, energy and cost this month.
+- **Notify on overrun** sends an alert when a cycle runs past **Warn if a cycle runs longer than**. It is off until you tick it.
+- **Send by Pushover** on each appliance and fridge monitor: untick it to alert by email only.
+- **Meter online state key** on the fridge monitor, as appliances have. Words such as *online* or *available* count as online.
+
+**Behaviour that changes on purpose.**
+
+- Switching an appliance off at the wall while it is finishing or waiting for the door now shows **off** after about a minute (three readings in a row), so a Wi-Fi blip does not split a wash in two.
+- A door-ready or socket reminder that fell due while Indigo or the plugin was stopped for a long time is dropped rather than sent late, and the cycle's length is marked as not known.
+- A cycle under ten minutes is not learned as a programme.
+- A fridge or freezer whose compressor hardly ever stops is not judged on how long it runs, and its device says so in words.
+
+**Not yet proven.** The new triggers, the Finish Cycle Now action and the check for a compressor that hardly stops were built from the code and tested with stand-in devices; none has yet run on a real appliance. If you try them, please report how they get on.
+
 ## 1.15.0 — 16 December 2026
 
 **Fridges and freezers.** A new device type, **Fridge or Freezer Monitor**, watches the plug a fridge or freezer is plugged into and counts its compressor's runs. Once it has learned what is usual from five whole days, it tells you when:

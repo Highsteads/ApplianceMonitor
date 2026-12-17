@@ -2,7 +2,7 @@
 
 **Know when the washing is done, and when the fridge is in trouble, from the power they draw.**
 
-**Version:** 1.15.0 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later, and a plug or meter that reports watts
+**Version:** 1.16.0 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later, and a plug or meter that reports watts
 
 **[Read the full guide](https://highsteads.github.io/ApplianceMonitor/)** — setting up, what everything means, and what to do when something goes wrong.
 
@@ -18,8 +18,8 @@ This plugin lets [Indigo](https://www.indigodomo.com) tell you when a washing ma
 - **Learns the programmes your appliance runs and shows how long is left** (switch it on per appliance). Once a programme has run twice, a later cycle of it is recognised partway through, and the appliance shows its name, the minutes remaining and the expected finish time. *Built from the documents, not yet proven on a real appliance.*
 - **Follows a door sensor, if you have one fitted,** to see when the door is opened after a finished cycle (the load is out), and can repeat a reminder to empty it until then. *Built from the documents, not yet proven on a real appliance.*
 - **Watches a fridge or freezer** (a separate device type), learns how often and how long its compressor usually runs, and tells you when it runs far longer than usual (a door left open), stops running, works much harder than usual over a day (a worn seal or dusty coils), or its plug is switched off. *Checked against six weeks of one fridge-freezer's readings; other fridges and plugs not yet proven.*
-- **Records each cycle** — how long it ran, its highest power draw, the energy it used and, if you give it your electricity price, what it cost.
-- **Runs your own triggers** when a cycle starts, when the door is ready, when the socket reminder is due, and when a cycle runs far longer than it should.
+- **Records each cycle** — how long it ran, its highest power draw, the energy it used and, if you give it your electricity price, what it cost — and keeps a count of cycles, with this month's energy and cost.
+- **Runs your own triggers** when a cycle starts, when the door is ready, when the socket reminder is due, and when a cycle runs far longer than it should, and, with programme learning on, when a programme is recognised and when it is nearly finished. A **Finish Cycle Now** action ends and records a cycle stuck in running. *The two programme triggers and the action are not yet proven on a real appliance.*
 - **Does not mistake a pause for the end.** The power has to stay low for a few minutes before a cycle counts as finished, so a rest between rinse and spin is not taken as the end of the wash.
 - **Checks what the meter tells it.** A meter that has been deleted, or has lost its watts reading, is shown in red rather than read as an appliance doing nothing, and an energy figure the cycle could not have used is rejected rather than recorded.
 
@@ -43,6 +43,8 @@ Any Indigo device that reports an appliance's power in watts. I use Shelly plugs
 The [full guide](https://highsteads.github.io/ApplianceMonitor/) goes through each step, explains every setting, and shows how to tune the thresholds for other appliances.
 
 ## What's new
+
+**v1.16.0** — Fixes from a deep review (65 faults found and put right) and a few new things. The two that matter most: a single blip of power could make the fridge alarm say *running again* and then *has not run* all over again, and an unreadable power reading could be taken as 0 W and end a wash early. Both are fixed. New: a **Finish Cycle Now** action, **Programme Recognised** and **Nearly Finished** triggers, the minutes a cycle has run, cycle and month counts with energy and cost, an optional alert when a cycle overruns, and **Send by Pushover** and **Meter online state key** on the fridge monitor. Some behaviour changes on purpose: switching off takes about a minute while finishing or waiting for the door, a door or socket reminder that falls due during a long stop is dropped rather than sent late, and a cycle under ten minutes is not learned as a programme. The new triggers and the fridge check for a compressor that hardly ever stops are not yet proven on a real appliance.
 
 **v1.15.0** — Fridge and freezer health. A new device type, **Fridge or Freezer Monitor**, watches the plug a fridge or freezer is plugged into. After learning what is usual over five whole days, it tells you when the compressor runs far longer than usual (a door left open), has not run for hours (it may have stopped cooling), has worked much harder than usual over the last day (a worn door seal, dusty coils or a warm room), or its plug is switched off, with one message when a problem starts and one when it is over. Two new triggers, Fridge or Freezer: Problem and Back to Normal. Checked against six weeks of readings from one fridge-freezer on a Zigbee plug, with no false alarm; other fridges, freezers and plugs are not yet proven. Washing machines and other appliances are unchanged.
 

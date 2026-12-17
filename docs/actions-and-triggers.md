@@ -20,6 +20,8 @@ The plugin has eight events you can build Indigo triggers on, for anything beyon
 | **Appliance Monitor: Programme Recognised** | Once a cycle, when the running cycle is first recognised as a learned programme. Needs programme learning. |
 | **Appliance Monitor: Nearly Finished** | Once a cycle, when a recognised programme has about 10 minutes or less to go. Needs programme learning. |
 
+The Programme Recognised and Nearly Finished triggers and the Finish Cycle Now action are built from the code and tested with stand-in devices, not yet proven on a real appliance.
+
 A fridge or freezer has two more, **Fridge or Freezer: Problem** and **Fridge or Freezer: Back to Normal**, described on the [Fridges and freezers](fridges-and-freezers.md) page.
 
 These run whether or not you have ticked the matching Pushover and email alerts.
