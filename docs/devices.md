@@ -34,6 +34,7 @@ These are the names Indigo shows on control pages and in triggers.
 | **This Cycle Peak (W)** | The highest power draw seen so far in the cycle under way. |
 | **This Cycle Energy Baseline (kWh)** | The meter's energy count when the cycle started, which the plugin takes away from the count at the end to work out the energy used. It shows **n/a** when there is none. |
 | **Low Since (epoch)** | When the power last dropped below the idle threshold, while the plugin waits to be sure the cycle has ended. It is 0 the rest of the time. |
+| **This Cycle Has Run (min)** | How many minutes the cycle under way has run. It is 0 the rest of the time. |
 
 The three times marked **(epoch)** are stored as a count of seconds since 1 January 1970, the way computers usually keep time. They are there for scripts and control pages that do sums with them, and they read 0 when there is no time to show.
 
@@ -48,6 +49,16 @@ The three times marked **(epoch)** are stored as a count of seconds since 1 Janu
 | **Last Cycle Cost (GBP)** | What it cost, in pounds: the energy used times the price below. It shows **—** when there is no cost to show. |
 | **Last Cycle Rate (p/kWh)** | The price, in pence per kWh, used to work out that cost. |
 | **Last Cycle Priced By** | *house energy cost* when the cycle was priced at what the house's energy cost while it ran (the two **House energy** settings), or *import rate* when it used the rate variable. |
+
+### Totals
+
+| Shown as | What it means |
+|---|---|
+| **Cycles Recorded** | How many finished cycles the plugin has recorded since the count was added. Cycles thrown away by the minimums are not counted. |
+| **Cycles This Month** | The same for this calendar month. |
+| **Energy This Month (kWh)** | The energy this month's cycles used, where it could be measured. |
+| **Cost This Month (GBP)** | What they cost, where a cost was worked out. |
+| **Totals Month** | The month the three figures above are for, such as 2026-12. They start again at 0 when a new month begins. |
 
 With only a rate variable set, the cost is worked out at your import price, so if you have solar panels or a battery some of that energy may have cost you nothing. The two **House energy** settings fix that.
 

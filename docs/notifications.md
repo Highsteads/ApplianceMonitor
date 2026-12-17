@@ -9,17 +9,22 @@ The plugin sends its own alerts by Pushover and by email, so you do not need to 
 
 ## Which alerts go out
 
-There are three alerts, each with its own tick box in the appliance's settings:
+There are four alerts, each with its own tick box in the appliance's settings:
 
 | Tick box | When it goes out | Ticked to start with |
 |---|---|---|
 | **Notify on cycle start** | When a cycle starts. Mostly useful while you are setting the thresholds. | No |
 | **Notify on door ready** | When the door-ready delay has passed after the power stopped. | Yes |
-| **Notify on socket reminder** | When the socket-reminder delay has passed after the power stopped, if no new cycle has started. | Yes |
+| **Notify on socket reminder** | When the socket-reminder delay has passed after the power stopped, if no new cycle has started. Not sent when the meter is a plug whose own switch is already off. | Yes |
+| **Notify on overrun** | When a cycle runs longer than **Warn if a cycle runs longer than (min)**. | No |
 
 The same tick boxes decide what goes by Pushover and what goes by email, so an alert you have not ticked goes by neither.
 
-A cycle that runs far too long does not send an alert of its own. It runs the **Cycle Overrun** trigger instead, as the [Actions and triggers](actions-and-triggers.md) page explains, so you can send yourself a Pushover from there.
+A cycle that runs far too long runs the **Cycle Overrun** trigger, as the [Actions and triggers](actions-and-triggers.md) page explains, and sends an alert of its own only when **Notify on overrun** is ticked.
+
+Untick **Send by Pushover** for an appliance that alerts by email only; the plugin then stays quiet about Pushover rather than warning on every alert.
+
+An alert that fell due while the plugin was stopped is not sent late. A reminder about a cycle that finished on an earlier day says so, such as *finished at 4pm yesterday*.
 
 ## What they say
 
@@ -55,4 +60,4 @@ Indigo will not save the settings if an address in the list is clearly not an em
 
 ## Testing your alerts
 
-The **Send Test Notification** action sends a message titled *Appliance Monitor test* to everyone this appliance would alert, by Pushover and by email if it is switched on, without waiting for a real cycle. The Event Log then says how many people each channel reached, and whether email is switched off for the appliance. It does not change the appliance's state. The [Actions and triggers](actions-and-triggers.md) page shows how to run it.
+The **Send Test Notification** action sends a message titled *Appliance Monitor test* to everyone this appliance would alert, by Pushover and by email if it is switched on, without waiting for a real cycle. The Event Log then says how many recipients each channel was handed, and whether email is switched off for the appliance. That counts what the plugin handed to Pushover and Email+, not what arrived, so check your phone and inbox too. It does not change the appliance's state. The [Actions and triggers](actions-and-triggers.md) page shows how to run it.

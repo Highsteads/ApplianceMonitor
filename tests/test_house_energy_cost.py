@@ -51,14 +51,17 @@ def test_a_cycle_on_battery_energy_is_priced_at_what_it_cost(
     assert "15.5p house energy cost" in " ".join(m for m, _ in indigo_mod.server.lines)
 
 
-def test_all_solar_costs_nothing_and_says_so(plugin, appliance, meter, indigo_mod, plugin_mod):
+def test_a_free_cycle_says_it_cost_nothing_and_names_no_cause(plugin, appliance, meter, indigo_mod, plugin_mod):
     _setup(indigo_mod, appliance)
     states = _run_cycle(plugin, indigo_mod, appliance, meter, end_gbp_total="20.0")
     assert states["lastCycleCostGbp"] == 0.0
     assert states["lastCycleCostGbp.ui"] == "£0.00"
     assert states["lastCycleRateBasis"] == "house"
     _title, body = plugin_mod._build_message(appliance, "doorReady")
-    assert "all of it from solar, so it cost nothing" in body
+    # The house's cost total did not rise: solar, or a free hour on the
+    # tariff. Only the fact is said (deep review 17-12-2026).
+    assert "and it cost nothing" in body
+    assert "solar" not in body
 
 
 def test_the_message_names_the_price_paid(plugin, appliance, meter, indigo_mod, plugin_mod):

@@ -106,10 +106,13 @@ def test_the_test_message_emails_when_enabled(plugin, appliance, indigo_mod, pus
     assert len(indigo_mod.server.emails) == 1
 
 
-def test_the_test_message_reports_what_it_delivered(plugin, appliance, indigo_mod, pushover):
+def test_the_test_message_reports_what_it_handed_over(plugin, appliance, indigo_mod, pushover):
+    """Handed over, not delivered: a rejected key or a later SMTP failure does
+    not come back to the plugin (deep review 17-12-2026)."""
     plugin.actionSendTestNotification(action_for(appliance.id))
     logged = " ".join(m for m, _ in indigo_mod.server.lines)
-    assert "Pushover delivered to 1 recipient(s)" in logged
+    assert "handed to Pushover for 1 recipient and to Email+ for 0 addresses" in logged
+    assert "delivered" not in logged
 
 
 def test_it_reports_zero_when_pushover_is_down(plugin, appliance, indigo_mod):
@@ -117,7 +120,7 @@ def test_it_reports_zero_when_pushover_is_down(plugin, appliance, indigo_mod):
     indigo_mod.server.plugins[plugin_pushover_id(plugin)] = FakePushoverPlugin(enabled=False)
     plugin.actionSendTestNotification(action_for(appliance.id))
     logged = " ".join(m for m, _ in indigo_mod.server.lines)
-    assert "Pushover delivered to 0 recipient(s)" in logged
+    assert "handed to Pushover for 0 recipients" in logged
 
 
 def plugin_pushover_id(plugin):

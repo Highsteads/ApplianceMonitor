@@ -43,7 +43,7 @@ Every setting is explained on the [Settings](settings.md) page.
 
 The new appliance appears in Indigo's device list showing **idle**, and its **Current Watts** follows the meter within 20 seconds. The Event Log has a line saying the plugin is watching the appliance.
 
-To check your alerts without waiting for a real wash, add an action of type **Send Test Notification** for the appliance and run it, as the [Actions and triggers](actions-and-triggers.md) page explains. The Event Log says how many people each alert reached.
+To check your alerts without waiting for a real wash, add an action of type **Send Test Notification** for the appliance and run it, as the [Actions and triggers](actions-and-triggers.md) page explains. The Event Log says how many recipients each channel was handed; check your phone and inbox to see that they arrived.
 
 Then run the appliance. Within about 40 seconds of it starting, the device shows **running** and the Event Log says the cycle has started. When the cycle ends, the log gives its length, highest power draw and energy used, and your door-ready alert follows.
 

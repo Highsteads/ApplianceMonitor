@@ -200,7 +200,8 @@ def test_a_cycle_with_no_recorded_length_does_not_say_nought_minutes(plugin, app
 
 def test_the_socket_reminder_says_when_the_cycle_finished(plugin, appliance, pushover):
     appliance.name = "Washing Machine Appliance Monitoring"
-    _finished(appliance, finished_at=int(datetime(2026, 11, 9, 11, 31).timestamp()))
+    _finished(appliance, finished_at=int(datetime.now().replace(
+        hour=11, minute=31, second=0, microsecond=0).timestamp()))
     title, body = _send(plugin, appliance, pushover, "socketReminder")
     assert body == ("The washing machine finished at 11:31am and has not started "
                     "another cycle. Please switch its wall socket off.")

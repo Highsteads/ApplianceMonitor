@@ -91,7 +91,7 @@
                 <Label>Warn if a cycle runs longer than (min):</Label>
             </Field>
             <Field id="label_maxCycleMinutes_info" type="label">
-                <Label>Fires the cycleOverrun event, once, if a cycle is still running after this long. Catches a meter stuck above the run threshold, which otherwise leaves the appliance reading "running" for ever and no door-ready alert is ever sent. It only warns — it does not end the cycle, because a cycle that never really ended has no honest duration or energy to record. Use the Reset Appliance to Idle action to clear one. 0 disables the check.</Label>
+                <Label>Fires the cycleOverrun event, once, if a cycle is still running after this long. Catches a meter stuck above the run threshold, which otherwise leaves the appliance reading "running" for ever and no door-ready alert is ever sent. It only warns — it does not end the cycle, because a cycle that never really ended has no honest duration or energy to record. Use the Finish Cycle Now action to end and record it, or Reset Appliance to Idle to clear it without a record. Tick Notify on overrun below to get a Pushover too. 0 disables the check.</Label>
             </Field>
 
             <Field id="separator1b" type="separator"/>
@@ -181,6 +181,13 @@
                 <Label>Pushover notifications (sent directly by this plugin in addition to firing the matching Indigo event):</Label>
             </Field>
 
+            <Field id="pushoverEnabled" type="checkbox" defaultValue="true">
+                <Label>Send by Pushover:</Label>
+            </Field>
+            <Field id="label_pushoverEnabled_info" type="label">
+                <Label>Untick for an appliance that alerts by email only. The ticks below then choose which alerts are emailed, and the Indigo events still fire.</Label>
+            </Field>
+
             <Field id="notifyCycleStarted" type="checkbox" defaultValue="false">
                 <Label>Notify on cycle start:</Label>
             </Field>
@@ -194,6 +201,13 @@
 
             <Field id="notifySocketReminder" type="checkbox" defaultValue="true">
                 <Label>Notify on socket reminder:</Label>
+            </Field>
+
+            <Field id="notifyCycleOverrun" type="checkbox" defaultValue="false">
+                <Label>Notify on overrun:</Label>
+            </Field>
+            <Field id="label_notifyCycleOverrun_info" type="label">
+                <Label>Send an alert when a cycle runs longer than the limit set above. Needs that limit to be above 0.</Label>
             </Field>
 
             <Field id="friendlyName" type="textfield" defaultValue="">
@@ -220,6 +234,11 @@
             <Field id="titleSocketReminder" type="textfield" defaultValue="">
                 <Label>Socket-reminder title:</Label>
                 <Description>Blank gives "Switch off the washing machine socket", with your name.</Description>
+            </Field>
+
+            <Field id="titleCycleOverrun" type="textfield" defaultValue="">
+                <Label>Overrun title:</Label>
+                <Description>Blank gives the name and "still running".</Description>
             </Field>
 
             <Field id="pushoverPriority" type="menu" defaultValue="0">
@@ -439,6 +458,52 @@
                 <ValueType>Boolean</ValueType>
                 <TriggerLabel>Cycle-overrun warned flag changes</TriggerLabel>
                 <ControlPageLabel>Cycle Overrun Warned</ControlPageLabel>
+            </State>
+            <!-- Deep review 17-12-2026. -->
+            <State id="cycleElapsedMinutes">
+                <ValueType>Integer</ValueType>
+                <TriggerLabel>Minutes the cycle has run changes</TriggerLabel>
+                <ControlPageLabel>This Cycle Has Run (min)</ControlPageLabel>
+            </State>
+            <State id="cycleKwhSource">
+                <ValueType>String</ValueType>
+                <TriggerLabel>Running cycle energy source changes</TriggerLabel>
+                <ControlPageLabel>This Cycle Energy Source</ControlPageLabel>
+            </State>
+            <State id="cycleKwhReset">
+                <ValueType>Boolean</ValueType>
+                <TriggerLabel>Running cycle energy counter reset flag changes</TriggerLabel>
+                <ControlPageLabel>This Cycle Energy Counter Reset</ControlPageLabel>
+            </State>
+            <State id="lastTickAt">
+                <ValueType>Integer</ValueType>
+                <TriggerLabel>Last watched time changes</TriggerLabel>
+                <ControlPageLabel>Last Watched During A Cycle (epoch)</ControlPageLabel>
+            </State>
+            <State id="cycleCount">
+                <ValueType>Integer</ValueType>
+                <TriggerLabel>Cycles recorded changes</TriggerLabel>
+                <ControlPageLabel>Cycles Recorded</ControlPageLabel>
+            </State>
+            <State id="totalsMonth">
+                <ValueType>String</ValueType>
+                <TriggerLabel>Totals month changes</TriggerLabel>
+                <ControlPageLabel>Totals Month</ControlPageLabel>
+            </State>
+            <State id="monthCycleCount">
+                <ValueType>Integer</ValueType>
+                <TriggerLabel>Cycles this month changes</TriggerLabel>
+                <ControlPageLabel>Cycles This Month</ControlPageLabel>
+            </State>
+            <State id="monthEnergyKwh">
+                <ValueType>Number</ValueType>
+                <TriggerLabel>Energy this month changes</TriggerLabel>
+                <ControlPageLabel>Energy This Month (kWh)</ControlPageLabel>
+            </State>
+            <State id="monthCostGbp">
+                <ValueType>Number</ValueType>
+                <TriggerLabel>Cost this month changes</TriggerLabel>
+                <ControlPageLabel>Cost This Month (GBP)</ControlPageLabel>
             </State>
         </States>
         <UiDisplayStateId>cycleState</UiDisplayStateId>
