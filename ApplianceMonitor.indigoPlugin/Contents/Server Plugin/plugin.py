@@ -313,6 +313,7 @@ except ImportError:
 import programmes
 import cooling
 import json
+import shutil
 import threading
 import traceback
 
@@ -361,6 +362,7 @@ FAULT_REPEAT_SECONDS   = 3600
 COOLING_TYPE           = "coolingMonitor"
 COOLING_SAVE_SECONDS   = 300          # history saved at most every five minutes
 COOLING_POWER_KEYS     = ("powerWatts", "power", "curEnergyLevel")   # tried in turn when blank
+NEARLY_FINISHED_MINUTES = 10         # the Nearly Finished event fires this close to the end
 COOLING_DEFAULT_STALE  = 60           # minutes the meter may say nothing
 # The error texts this plugin sets on a device for a power-meter fault. A device
 # restarted while one of these still shows (a fix in its settings restarts it,
@@ -385,6 +387,7 @@ KWH_FALL_TOLERANCE     = 0.001
 # A tick that keeps failing the same way logs its traceback at most this often.
 TICK_ERROR_REPEAT_SECONDS = 3600
 APPLIANCE_TYPE         = "applianceMonitor"
+COOLING_MAX_RUN_WATTS  = 5000.0       # a run threshold above this is a typing mistake
 
 
 # ============================================================
@@ -790,6 +793,18 @@ def _door_reading(value, open_when):
     return "open" if truth == open_when else "closed"
 
 
+def _programme_name_problem(name):
+    """Why a name cannot be given to a programme, or "" when it can. A name
+    like 'Programme 7' could later belong to a new programme too, and a name
+    that is not plain printable text would reach messages as it is."""
+    if programmes.is_default_name(name):
+        return ("names like 'Programme 7' are kept for programmes not yet named. "
+                "Choose another.")
+    if not all(32 <= ord(ch) < 127 for ch in name):
+        return "use plain letters, digits and punctuation only."
+    return ""
+
+
 def _programme_phrase(name):
     """"programme 3" for an unnamed one, "its Cottons 40 programme" for a named one."""
     if programmes.is_default_name(name):
@@ -932,6 +947,10 @@ class Plugin(indigo.PluginBase):
         # tick that read the old state just before it.
         self.cycle_lock      = threading.RLock()
         self.tick_errors     = {}   # {key: {"text": last error line, "logged": epoch}}
+        self.cool_since      = {}   # {dev.id: when this run of the plugin began watching it}
+        self.cool_stale_from = {}   # {dev.id: when its meter last reported, while it is stale}
+        self.prog_lock       = threading.RLock()  # the programme store, from the tick and actions
+        self.prog_keep_bad   = False  # keep a copy of a damaged programmes file before saving
         self.timestamp_enabled = _as_bool(pluginPrefs.get("timestampEnabled"), True)
 
         if install_timestamp_filter:
@@ -950,6 +969,8 @@ class Plugin(indigo.PluginBase):
 
     def shutdown(self):
         self._cool_save(force=True)
+        if self.prog_file_read:
+            self._save_programmes()
         self.logger.info("Appliance Monitor stopped")
 
     def closedPrefsConfigUi(self, valuesDict, userCancelled):
@@ -1059,9 +1080,10 @@ class Plugin(indigo.PluginBase):
     def deviceDeleted(self, dev):
         """Forget a deleted appliance's learned programmes, so the file does not keep them."""
         try:
-            self._prog(dev.id)          # makes sure the file has been read first
-            if self.prog_data.pop(dev.id, None) is not None:
-                self._save_programmes()
+            with self.prog_lock:
+                self._prog(dev.id)          # makes sure the file has been read first
+                if self.prog_data.pop(dev.id, None) is not None:
+                    self._save_programmes()
         except Exception:
             self.logger.exception(f"[{dev.name}] could not remove its learned programmes")
         self.trace.pop(dev.id, None)
@@ -1083,6 +1105,7 @@ class Plugin(indigo.PluginBase):
         if self.cool_devices.pop(dev.id, None) is not None:
             self._cool_save(force=True)
             self.source_faults.pop(dev.id, None)
+            self.tick_errors.pop(("cool", dev.id), None)
             self.logger.info(f"Stopped watching: {dev.name}")
             return
         self.devices.pop(dev.id, None)
@@ -1504,15 +1527,17 @@ class Plugin(indigo.PluginBase):
             return      # nothing was ever read or recorded, so nothing to write
         path = self._cool_path()
         try:
+            # One lock over the whole save: two threads (the tick and a device
+            # stopping) must never write the same .tmp file at once.
             with self.cool_lock:
                 for hist in self.cool_hist.values():
                     hist.prune(now)
                 devices = {str(k): v.to_dict() for k, v in self.cool_hist.items()}
-            _os.makedirs(_os.path.dirname(path), exist_ok=True)
-            tmp = path + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as fh:
-                json.dump({"version": 1, "devices": devices}, fh)
-            _os.replace(tmp, path)
+                _os.makedirs(_os.path.dirname(path), exist_ok=True)
+                tmp = path + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as fh:
+                    json.dump({"version": 1, "devices": devices}, fh)
+                _os.replace(tmp, path)
         except Exception:
             self.logger.exception("could not save the fridge and freezer history")
 
@@ -1526,7 +1551,30 @@ class Plugin(indigo.PluginBase):
         if dev.states.get("health") not in cooling.HEALTH_VALUES:
             _write_state(dev, "health", value="learning")
             _write_state(dev, "status", value="Learning")
-        self._cool_hist_for(dev.id)
+        # A red error left from before the restart is cleared; the first tick
+        # sets it again if the meter still cannot be read.
+        if getattr(dev, "errorState", None):
+            try:
+                dev.setErrorStateOnServer(None)
+            except Exception:
+                self.logger.debug("could not clear the device error state", exc_info=True)
+        hist = self._cool_hist_for(dev.id)
+        src_id = _i(dev.pluginProps.get("sourceDeviceId"), 0)
+        forgot = False
+        if src_id:
+            with self.cool_lock:
+                if hist.source is None:
+                    hist.source = src_id        # history saved before this was kept: adopt it
+                elif hist.source != src_id:
+                    hist = cooling.History()
+                    hist.source = src_id
+                    self.cool_hist[dev.id] = hist
+                    forgot = True
+            if forgot:
+                self.logger.info(f"[{dev.name}] now watches a different plug, so what was "
+                                 f"learned about the old one has been forgotten and it "
+                                 f"starts learning again.")
+        self.cool_since[dev.id] = time.time()
         self.cool_devices[dev.id] = True
         if (dev.id, "cooling") not in self.noted:
             self.noted.add((dev.id, "cooling"))
@@ -1558,6 +1606,12 @@ class Plugin(indigo.PluginBase):
                                 f"longer exists (device id {src_id}). Open its settings and pick one.",
                                 "no source device")
         src = indigo.devices[src_id]
+        self.cool_stale_from.pop(dev.id, None)
+        if not getattr(src, "enabled", True):
+            return None, None, ("disabled",
+                                f"[{dev.name}] meter '{src.name}' is switched off in Indigo "
+                                f"(disabled), so it is not being read.",
+                                "meter disabled")
         key = self._cool_power_key(src, props)
         if key is None:
             keys = sorted(str(k) for k in src.states.keys() if not str(k).endswith(".ui"))
@@ -1567,14 +1621,46 @@ class Plugin(indigo.PluginBase):
                                 f"[{dev.name}] meter '{src.name}' has {what}. Available states: "
                                 f"{', '.join(keys[:12]) or '(none)'}",
                                 "no power state")
-        if "deviceOnline" in src.states and not _as_bool(src.states.get("deviceOnline"), True):
+        # Same reading as an appliance: a blank or absent key is "no opinion",
+        # and a word that says neither online nor offline is taken as online
+        # (said once) rather than read as offline.
+        online_key = (props.get("sourceOnlineStateKey", "deviceOnline") or "").strip()
+        src_online = True
+        if online_key and online_key in src.states:
+            raw_online = src.states.get(online_key)
+            src_online = _online_reading(raw_online)
+            if src_online is None:
+                src_online = True
+                note = (dev.id, f"online-word:{raw_online}")
+                if note not in self.noted:
+                    self.noted.add(note)
+                    self.logger.warning(
+                        f"[{dev.name}] meter '{src.name}' state '{online_key}' reads "
+                        f"{raw_online!r}, which says neither online nor offline, so the meter "
+                        f"is taken as online. Clear Meter online state key in this "
+                        f"monitor's settings if that state means something else.")
+        if not src_online:
             return None, None, ("offline",
                                 f"[{dev.name}] meter '{src.name}' says it is offline.",
                                 "meter offline")
+        # Only a switch's on/off says the power is cut. A sensor's onOffState
+        # can mean "drawing power", which is off whenever the fridge rests.
+        # Read before the silence test: a plug switched off on purpose goes
+        # quiet, and that is "plug switched off", not a meter fault.
+        plug_on = None
+        relay_types = tuple(t for t in (getattr(indigo, "RelayDevice", None),
+                                        getattr(indigo, "DimmerDevice", None)) if t)
+        if relay_types and isinstance(src, relay_types) and "onOffState" in src.states:
+            plug_on = _as_bool(src.states.get("onOffState"), True)
+        if plug_on is False:
+            watts = _f(src.states.get(key), None)
+            return (watts if watts is not None and math.isfinite(watts) else None), False, None
         stale_s = _i(props.get("sourceStaleMinutes", COOLING_DEFAULT_STALE), COOLING_DEFAULT_STALE) * 60
         if stale_s > 0:
-            silence = _source_silence_seconds(src, now=datetime.fromtimestamp(time.time()))
+            now = time.time()
+            silence = _source_silence_seconds(src, now=datetime.fromtimestamp(now))
             if silence is not None and silence >= stale_s:
+                self.cool_stale_from[dev.id] = now - silence
                 return None, None, ("stale-source",
                                     f"[{dev.name}] meter '{src.name}' has not reported for "
                                     f"{silence / 60:.0f} min (limit {stale_s // 60} min), so the "
@@ -1586,13 +1672,6 @@ class Plugin(indigo.PluginBase):
                                 f"[{dev.name}] meter '{src.name}' state '{key}' is not a number "
                                 f"({src.states.get(key)!r}).",
                                 "unreadable power")
-        plug_on = None
-        # Only a switch's on/off says the power is cut. A sensor's onOffState
-        # can mean "drawing power", which is off whenever the fridge rests.
-        relay_types = tuple(t for t in (getattr(indigo, "RelayDevice", None),
-                                        getattr(indigo, "DimmerDevice", None)) if t)
-        if relay_types and isinstance(src, relay_types) and "onOffState" in src.states:
-            plug_on = _as_bool(src.states.get("onOffState"), True)
         return watts, plug_on, None
 
     def _cool_tick(self, dev):
@@ -1606,23 +1685,36 @@ class Plugin(indigo.PluginBase):
             self._set_source_fault(dev, *fault)
         else:
             self._clear_source_fault(dev)
-            if plug_on is not False:
+        run_w = _f(props.get("runThresholdWatts"), 20.0)
+        if not math.isfinite(run_w) or run_w <= 0 or run_w > COOLING_MAX_RUN_WATTS:
+            run_w = 20.0
+        with self.cool_lock:
+            if fault is not None and fault[0] == "stale-source" and dev.id in self.cool_stale_from:
+                # The meter's last value was read as live until the silence
+                # limit passed: take that time back, it was not watched.
+                hist.rewind_to(self.cool_stale_from[dev.id])
+            if fault is None and plug_on is not False:
                 # While the plug is off the fridge is not being watched cooling:
                 # the time is left out, and watching starts afresh when it is on.
-                run_w = _f(props.get("runThresholdWatts"), 20.0)
-                event = hist.observe(now, watts, run_w if run_w > 0 else 20.0)
+                event = hist.observe(now, watts, run_w)
                 if event and self.debug:
                     self.logger.debug(f"[{dev.name}] compressor {event[0]}")
-        base = cooling.baseline(hist, now)
+            went_back, hist.clock_back = hist.clock_back, 0.0
+            base = cooling.baseline(hist, now)
+            health, facts = cooling.verdict(
+                hist, now, base,
+                plug_on=plug_on, meter_ok=fault is None, prev=hist.last_health,
+                long_run_minutes=_i(props.get("longRunMinutes") or 0, 0),
+                quiet_minutes=_i(props.get("quietMinutes") or 0, 0),
+                harder_percent=_i(props.get("harderPercent") or 40, 40),
+                watch_from=self.cool_since.get(dev.id),
+                power_loss=fault is not None and fault[0] in ("offline", "stale-source"))
+            hist.note_health(now, health, base)
+        if went_back:
+            log(f"{dev.name}: the clock went back by {went_back / 60:.0f} min, so what was "
+                f"recorded after the new time was dropped and watching carries on.",
+                level="WARNING")
         before = dev.states.get("health")
-        health, facts = cooling.verdict(
-            hist, now, base,
-            plug_on=plug_on, meter_ok=fault is None, prev=hist.last_health,
-            long_run_minutes=_i(props.get("longRunMinutes") or 0, 0),
-            quiet_minutes=_i(props.get("quietMinutes") or 0, 0),
-            harder_percent=_i(props.get("harderPercent") or 40, 40))
-        if health != "meterFault":
-            hist.last_health = health
         name = _friendly_name(dev)
         self._cool_write_states(dev, hist, now, watts, health, facts, name)
         if health != before:
@@ -1641,12 +1733,15 @@ class Plugin(indigo.PluginBase):
         put(dev, "health", health)
         put(dev, "status", cooling.short_status(health, facts))
         put(dev, "healthText", cooling.describe(name, health, facts))
-        if watts is None:
+        if health == "plugOff":
+            put(dev, "runState", "off")
+        elif watts is None:
             put(dev, "runState", "unknown")
         else:
             put(dev, "runState", "running" if hist.open is not None else "resting")
+        if watts is not None:
             put(dev, "currentWatts", round(watts, 1), f"{watts:.1f} W")
-        put(dev, "runStartedAt", int(hist.open or 0))
+        put(dev, "runStartedAt", 0 if health == "plugOff" else int(hist.open or 0))
         last = next((r for r in reversed(hist.runs)), None)
         put(dev, "lastRunEndedAt", int(last[1]) if last else 0)
         if last and not last[2]:
@@ -1666,7 +1761,14 @@ class Plugin(indigo.PluginBase):
             put(dev, "typicalRunsPerDay", round(base.get("runsPerDay") or 0, 1))
             put(dev, "typicalRunMinutes", round((base.get("runSeconds") or 0) / 60.0, 1))
             put(dev, "typicalRestMinutes", round((base.get("restSeconds") or 0) / 60.0, 1))
-        put(dev, "longRunLimitMinutes", int(round(facts.get("longLimit", 0) / 60.0)))
+        else:
+            for key in ("typicalOnPercent", "typicalRunsPerDay", "typicalRunMinutes",
+                        "typicalRestMinutes"):
+                put(dev, key, 0, "not known yet")
+        if facts.get("runsJudged", True):
+            put(dev, "longRunLimitMinutes", int(round(facts.get("longLimit", 0) / 60.0)))
+        else:
+            put(dev, "longRunLimitMinutes", 0, "not judged")
         put(dev, "quietLimitMinutes", int(round(facts.get("quietLimit", 0) / 60.0)))
 
     def _cool_notify(self, dev, health, facts, name):
@@ -1680,10 +1782,13 @@ class Plugin(indigo.PluginBase):
         if health == "meterFault" and not (meter_too or facts.get("silentLong")):
             return
         last = dev.states.get("notifiedProblem") or ""
-        if last not in cooling.PROBLEMS:
+        if last not in cooling.TOLD_KEYS:
             last = ""
-        if health in cooling.PROBLEMS and health != last:
-            _write_state(dev, "notifiedProblem", value=health)
+        told = cooling.told_key(health, facts)
+        if health in cooling.PROBLEMS and told != last:
+            if last == "meterSilent" and told == "meterFault":
+                return      # a long silence was told; a shorter one is not news
+            _write_state(dev, "notifiedProblem", value=told)
             self._fire_event(dev, "coolingProblem")
             send = _as_bool(props.get("notifyProblems", True), True)
         elif health not in cooling.PROBLEMS and last:
@@ -1722,8 +1827,10 @@ class Plugin(indigo.PluginBase):
                     f"'{src.name}' has no state called '{named}'. Available: {keys}" if named else
                     f"'{src.name}' has no power reading under a usual name. Type the state that "
                     f"reports watts. Available: {keys}")
-        if _f(valuesDict.get("runThresholdWatts"), -1) <= 0:
-            errors["runThresholdWatts"] = "Must be a positive number of watts."
+        run_w = _f(valuesDict.get("runThresholdWatts"), -1)
+        if not math.isfinite(run_w) or run_w <= 0 or run_w > COOLING_MAX_RUN_WATTS:
+            errors["runThresholdWatts"] = (f"Must be a number of watts above 0 and no more than "
+                                           f"{COOLING_MAX_RUN_WATTS:.0f}.")
         for key in ("longRunMinutes", "quietMinutes", "sourceStaleMinutes"):
             if _i(valuesDict.get(key) or 0, -1) < 0:
                 errors[key] = "Must be 0 or a whole number of minutes."
@@ -1804,39 +1911,52 @@ class Plugin(indigo.PluginBase):
 
     def _prog(self, dev_id):
         """This appliance's {"store", "inflight"}, reading the file on first use."""
-        if not self.prog_file_read:
-            self.prog_file_read = True
-            try:
-                data, problem = programmes.load_file(self._programme_path())
-            except Exception:
-                data, problem = {}, "could not be read"
-                self.logger.exception("programmes file")
-            if problem:
-                self.logger.warning(f"Learned programmes: {problem}")
-            for key, entry in data.items():
+        with self.prog_lock:
+            if not self.prog_file_read:
+                self.prog_file_read = True
                 try:
-                    store, dropped = programmes.clean_store(entry["store"])
-                    if dropped:
-                        self.logger.warning(
-                            f"Learned programmes for device {key}: {dropped} damaged "
-                            f"programme(s) were dropped; the rest were kept.")
-                    self.prog_data[int(key)] = {"store": store, "inflight": entry.get("inflight")}
+                    data, problem = programmes.load_file(self._programme_path())
                 except Exception:
-                    self.logger.warning(f"Learned programmes for device {key} were damaged "
-                                        f"and have been dropped.")
-        entry = self.prog_data.get(dev_id)
-        if entry is None:
-            entry = {"store": programmes.new_store(), "inflight": None}
-            self.prog_data[dev_id] = entry
-        return entry
+                    data, problem = {}, "could not be read"
+                    self.logger.exception("programmes file")
+                if problem:
+                    self.logger.warning(f"Learned programmes: {problem}")
+                for key, entry in data.items():
+                    try:
+                        store, dropped = programmes.clean_store(entry["store"])
+                        if dropped:
+                            self.prog_keep_bad = True
+                            self.logger.warning(
+                                f"Learned programmes for device {key}: {dropped} damaged "
+                                f"programme(s) were dropped; the rest were kept. The file "
+                                f"as it was is kept as programmes.json.bad.")
+                        self.prog_data[int(key)] = {
+                            "store": store,
+                            "inflight": programmes.clean_inflight(entry.get("inflight"))}
+                    except Exception:
+                        self.prog_keep_bad = True
+                        self.logger.warning(f"Learned programmes for device {key} were damaged "
+                                            f"and have been dropped. The file as it was is "
+                                            f"kept as programmes.json.bad.")
+            entry = self.prog_data.get(dev_id)
+            if entry is None:
+                entry = {"store": programmes.new_store(), "inflight": None}
+                self.prog_data[dev_id] = entry
+            return entry
 
     def _save_programmes(self):
-        try:
-            programmes.save_file(
-                self._programme_path(),
-                {str(k): v for k, v in self.prog_data.items()})
-        except Exception:
-            self.logger.exception("could not save the learned programmes")
+        with self.prog_lock:
+            try:
+                path = self._programme_path()
+                if self.prog_keep_bad:
+                    # Something was dropped on reading: keep the file as it was
+                    # once, before it is written over, so nothing is lost for good.
+                    self.prog_keep_bad = False
+                    if _os.path.exists(path):
+                        shutil.copyfile(path, path + ".bad")
+                programmes.save_file(path, {str(k): v for k, v in self.prog_data.items()})
+            except Exception:
+                self.logger.exception("could not save the learned programmes")
 
     def _learning_guard(self, dev, what, fn, *args):
         """Run a learning step so a fault in it never stops cycle detection.
@@ -1902,8 +2022,11 @@ class Plugin(indigo.PluginBase):
             if (dev.states.get("cycleState") in ("running", "finishing") and started
                     and isinstance(inflight, dict) and inflight.get("started") == started
                     and isinstance(inflight.get("bins"), dict)):
+                named = bool(dev.states.get("programmeName"))
+                left = _i(dev.states.get("minutesRemaining"), -1)
                 self.trace[dev.id] = {"started": started, "bins": inflight["bins"],
-                                      "saved": int(time.time())}
+                                      "saved": int(time.time()), "recognised": named,
+                                      "nearly": named and 0 <= left <= NEARLY_FINISHED_MINUTES}
                 self.logger.info(f"[{dev.name}] picked up the cycle's power trace after the restart.")
         if _door_config(dev) is not None:
             self._note_unproven(dev, "door",
@@ -1917,27 +2040,34 @@ class Plugin(indigo.PluginBase):
             return
         bins = {}
         programmes.add_sample(bins, 0, watts)
-        self.trace[dev.id] = {"started": now, "bins": bins, "saved": now}
+        self.trace[dev.id] = {"started": now, "bins": bins, "saved": now,
+                              "recognised": False, "nearly": False}
+        # The saved in-flight record shares the live bins, so any save (every
+        # five minutes, or when the plugin stops) keeps the trace so far.
+        with self.prog_lock:
+            self._prog(dev.id)["inflight"] = {"started": now, "bins": bins}
 
     def _trace_sample(self, dev, now, watts):
         """Add this reading to the running cycle's trace and keep the match up to date."""
         tr = self.trace.get(dev.id)
         if tr is None:
             return
-        programmes.add_sample(tr["bins"], now - tr["started"], watts)
-        if now - tr["saved"] >= 300:
-            tr["saved"] = now
-            entry = self._prog(dev.id)
-            entry["inflight"] = {"started": tr["started"], "bins": tr["bins"]}
-            self._save_programmes()
+        with self.prog_lock:
+            programmes.add_sample(tr["bins"], now - tr["started"], watts)
+            if now - tr["saved"] >= 300:
+                tr["saved"] = now
+                entry = self._prog(dev.id)
+                entry["inflight"] = {"started": tr["started"], "bins": tr["bins"]}
+                self._save_programmes()
         self._update_programme(dev, now)
 
     def _update_programme(self, dev, now):
         tr = self.trace.get(dev.id)
         if tr is None:
             return
-        store = self._prog(dev.id)["store"]
-        found = programmes.match_running(tr["bins"], now - tr["started"], store)
+        with self.prog_lock:
+            store = self._prog(dev.id)["store"]
+            found = programmes.match_running(tr["bins"], now - tr["started"], store)
         if found is None:
             if self.prog_last_name.get(dev.id) is not None or dev.states.get("programmeName"):
                 self._blank_programme_states(dev)
@@ -1945,16 +2075,25 @@ class Plugin(indigo.PluginBase):
         prog = found["programme"]
         left = found["remaining_minutes"]
         ui   = "due about now" if left <= 0 else f"about {left} min"
+        # From the cycle's start, so it holds steady from tick to tick (and
+        # stays put once the cycle runs past the programme's usual length).
+        finish = int(tr["started"] + round(float(prog["minutes"]) * 60))
         self._set_if_changed(dev, "programmeName", prog["name"])
         self._set_if_changed(dev, "programmeConfidence", found["confidence"])
         self._set_if_changed(dev, "minutesRemaining", left, ui)
-        self._set_if_changed(dev, "expectedFinishAt", int(now + left * 60))
+        self._set_if_changed(dev, "expectedFinishAt", finish, _say_time(finish))
         self._set_if_changed(dev, "progressPercent", found["progress"])
         if self.prog_last_name.get(dev.id) != prog["name"]:
             self.prog_last_name[dev.id] = prog["name"]
             self.logger.info(
                 f"[{dev.name}] this looks like {prog['name']} ({found['confidence']}% sure): "
-                f"{ui} to go.")
+                f"{ui} to go, finishing at about {_say_time(finish)}.")
+        if not tr.get("recognised"):
+            tr["recognised"] = True
+            self._fire_event(dev, "programmeRecognised")
+        if not tr.get("nearly") and left <= NEARLY_FINISHED_MINUTES:
+            tr["nearly"] = True
+            self._fire_event(dev, "nearlyFinished")
 
     def _learn_cycle(self, dev, started_at, minutes, duration_known, kwh):
         """Add the cycle that has just finished to the learned programmes.
@@ -1967,22 +2106,37 @@ class Plugin(indigo.PluginBase):
             self.logger.info(f"[{dev.name}] this cycle's power trace was not kept from the "
                              f"start, so it was not learned from.")
             return ""
+        if not programmes.learnable(minutes):
+            # Short bursts (a pump-out, a door lock) cannot be compared, and
+            # each would otherwise become a programme of its own.
+            self.logger.info(f"[{dev.name}] this cycle lasted {_plural(int(minutes), 'minute')}, "
+                             f"too short to learn from (it needs "
+                             f"{programmes.MIN_LEARN_MINUTES}).")
+            return ""
         profile = programmes.finished_profile(tr["bins"], minutes)
         if profile is None:
             self.logger.info(f"[{dev.name}] this cycle's power trace has too many gaps, so it "
                              f"was not learned from.")
             return ""
-        entry = self._prog(dev.id)
-        prog, created, before = programmes.learn(entry["store"], profile, minutes, kwh)
-        entry["inflight"] = None
-        if prog is None:
-            self.logger.warning(
-                f"[{dev.name}] {programmes.MAX_PROGRAMMES} programmes are already learned and "
-                f"this cycle matches none of them, so it was not added. Forget one that is "
-                f"no use with the Forget Programme action.")
-            return ""
-        self._save_programmes()
+        with self.prog_lock:
+            entry = self._prog(dev.id)
+            ids_before = {p["id"] for p in entry["store"]["programmes"]}
+            prog, created, before = programmes.learn(entry["store"], profile, minutes, kwh,
+                                                     now=time.time())
+            entry["inflight"] = None
+            if prog is None:
+                self.logger.warning(
+                    f"[{dev.name}] {programmes.MAX_PROGRAMMES} programmes are already learned "
+                    f"and this cycle matches none of them, so it was not added. Forget one "
+                    f"that is no use with the Forget Programme action.")
+                return ""
+            gone = ids_before - {p["id"] for p in entry["store"]["programmes"]}
+            self._save_programmes()
         self._write_programme_totals(dev)
+        if gone:
+            self.logger.info(
+                f"[{dev.name}] {programmes.MAX_PROGRAMMES} programmes were already learned, "
+                f"so the oldest one seen only once and never named made way for this one.")
         if created:
             self.logger.info(
                 f"[{dev.name}] learned a new programme, {prog['name']} ({minutes} min). "
@@ -3017,6 +3171,8 @@ class Plugin(indigo.PluginBase):
                 errors["newName"] = "Type the name to give it."
             elif len(new_name) > 40:
                 errors["newName"] = "Keep the name to 40 characters or fewer."
+            elif _programme_name_problem(new_name):
+                errors["newName"] = _programme_name_problem(new_name)
         if errors:
             return (False, valuesDict, errors)
         return (True, valuesDict)
@@ -3032,20 +3188,25 @@ class Plugin(indigo.PluginBase):
             return
         wanted   = str(action.props.get("programme", "")).strip()
         new_name = str(action.props.get("newName", "")).strip()
-        store    = self._prog(dev.id)["store"]
-        prog     = next((p for p in store["programmes"] if str(p["id"]) == wanted), None)
-        if prog is None:
-            self.logger.error(f"[{dev.name}] no learned programme matches '{wanted}', so nothing was renamed.")
-            return
-        if not new_name or len(new_name) > 40:
-            self.logger.error(f"[{dev.name}] the programme name must be 1 to 40 characters.")
-            return
-        if any(p is not prog and p["name"].lower() == new_name.lower() for p in store["programmes"]):
-            self.logger.error(f"[{dev.name}] another programme is already called '{new_name}'.")
-            return
-        old = prog["name"]
-        prog["name"] = new_name
-        self._save_programmes()
+        with self.prog_lock:
+            store = self._prog(dev.id)["store"]
+            prog  = next((p for p in store["programmes"] if str(p["id"]) == wanted), None)
+            if prog is None:
+                self.logger.error(f"[{dev.name}] no learned programme matches '{wanted}', so nothing was renamed.")
+                return
+            if not new_name or len(new_name) > 40:
+                self.logger.error(f"[{dev.name}] the programme name must be 1 to 40 characters.")
+                return
+            problem = _programme_name_problem(new_name)
+            if problem:
+                self.logger.error(f"[{dev.name}] '{new_name}' cannot be used: {problem}")
+                return
+            if any(p is not prog and p["name"].lower() == new_name.lower() for p in store["programmes"]):
+                self.logger.error(f"[{dev.name}] another programme is already called '{new_name}'.")
+                return
+            old = prog["name"]
+            prog["name"] = new_name
+            self._save_programmes()
         self._write_programme_totals(dev)
         log(f"{dev.name}: {old} is now called {new_name}")
 
@@ -3059,19 +3220,20 @@ class Plugin(indigo.PluginBase):
         if dev is None:
             return
         wanted = str(action.props.get("programme", "")).strip()
-        entry  = self._prog(dev.id)
-        store  = entry["store"]
-        if wanted == "all":
-            gone = len(store["programmes"])
-            store["programmes"] = []
-        else:
-            before = len(store["programmes"])
-            store["programmes"] = [p for p in store["programmes"] if str(p["id"]) != wanted]
-            gone = before - len(store["programmes"])
-        if not gone:
-            self.logger.error(f"[{dev.name}] no learned programme matches '{wanted}', so nothing was forgotten.")
-            return
-        self._save_programmes()
+        with self.prog_lock:
+            entry = self._prog(dev.id)
+            store = entry["store"]
+            if wanted == "all":
+                gone = len(store["programmes"])
+                store["programmes"] = []
+            else:
+                before = len(store["programmes"])
+                store["programmes"] = [p for p in store["programmes"] if str(p["id"]) != wanted]
+                gone = before - len(store["programmes"])
+            if not gone:
+                self.logger.error(f"[{dev.name}] no learned programme matches '{wanted}', so nothing was forgotten.")
+                return
+            self._save_programmes()
         self._write_programme_totals(dev)
         log(f"{dev.name}: forgot {gone} learned programme(s)")
 

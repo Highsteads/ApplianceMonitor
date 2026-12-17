@@ -8,7 +8,11 @@
 #              left. Pure Python: no Indigo, so tests run with no hardware.
 # Author:      CliveS & Claude Sonnet 5.5
 # Date:        10-12-2026
-# Version:     1.0
+# Version:     1.1 (deep review 17-12-2026: a cycle under ten minutes is not
+#              learned; a programme seen once counts as a rival; an unreadable
+#              reading is skipped; a full store makes room by dropping the
+#              oldest one-off; the profile follows the programme's length;
+#              the in-flight trace is checked on load; usual energy shown)
 #
 # How it works, in plain terms:
 #  * While a cycle runs, each power reading is averaged into a one-minute bin.
@@ -38,6 +42,8 @@ MAX_PROGRAMMES       = 10      # per appliance; more than this is almost certain
 MAX_MISSING_FRACTION = 0.2     # a trace with more gaps than this is not learned from
 FLOOR_WATTS          = 30.0    # keeps two near-zero blocks from looking different
 MAX_BINS             = 24 * 60 # a profile is never longer than a day
+# A cycle shorter than two blocks can never be compared, so it is not learned.
+MIN_LEARN_MINUTES    = MIN_MATCH_BLOCKS * BLOCK_BINS
 FILE_VERSION         = 1
 
 
@@ -46,14 +52,24 @@ FILE_VERSION         = 1
 # ------------------------------------------------------------
 
 def add_sample(bins, elapsed_seconds, watts):
-    """Average one power reading into its one-minute bin. bins is {str(idx): [sum, n]}."""
+    """Average one power reading into its one-minute bin. bins is {str(idx): [sum, n]}.
+
+    A reading that is not a finite number is skipped; a negative one counts as 0 W.
+    """
     if elapsed_seconds < 0:
         return
+    try:
+        watts = float(watts)
+    except (TypeError, ValueError):
+        return
+    if not math.isfinite(watts):
+        return
+    watts = max(0.0, watts)
     idx = int(elapsed_seconds // BIN_SECONDS)
     if idx >= MAX_BINS:
         return
     cell = bins.setdefault(str(idx), [0.0, 0])
-    cell[0] += float(watts)
+    cell[0] += watts
     cell[1] += 1
 
 
@@ -136,6 +152,15 @@ def score_finished(profile, programme):
     return _score(_profile_blocks(profile), _profile_blocks(programme["profile"]))
 
 
+def learnable(minutes, profile=None):
+    """Whether a finished cycle is long enough to learn from: two whole blocks."""
+    if minutes is None or minutes < MIN_LEARN_MINUTES:
+        return False
+    if profile is not None and not any(b is not None for b in _profile_blocks(profile)):
+        return False
+    return True
+
+
 def length_fits(minutes, programme):
     mean = float(programme.get("minutes") or 0)
     if mean <= 0:
@@ -185,8 +210,32 @@ def clean_programme(prog):
     kwh_n = prog.get("kwh_n", 0)
     if kwh is None or isinstance(kwh_n, bool) or not isinstance(kwh_n, int) or kwh_n < 0:
         return None
+    # When it was last seen (added in 1.1; older files have none, read as 0).
+    last = _num(prog.get("last", 0.0), 0.0)
     return {"id": pid, "name": name, "count": count, "minutes": minutes,
-            "kwh": kwh, "kwh_n": kwh_n, "profile": clean_profile}
+            "kwh": kwh, "kwh_n": kwh_n, "profile": clean_profile,
+            "last": last if last is not None else 0.0}
+
+
+def clean_inflight(inflight):
+    """A sound copy of a saved in-flight trace, or None when it is malformed."""
+    if not isinstance(inflight, dict) or not isinstance(inflight.get("bins"), dict):
+        return None
+    started = inflight.get("started")
+    if isinstance(started, bool) or not isinstance(started, (int, float)):
+        return None
+    bins = {}
+    for key, cell in inflight["bins"].items():
+        try:
+            idx = int(key)
+        except (TypeError, ValueError):
+            return None
+        if (not isinstance(cell, list) or len(cell) != 2 or idx < 0 or idx >= MAX_BINS
+                or _num(cell[0], 0.0) is None or isinstance(cell[1], bool)
+                or not isinstance(cell[1], int) or cell[1] < 0):
+            return None
+        bins[str(idx)] = [float(cell[0]), cell[1]]
+    return {"started": started, "bins": bins}
 
 
 def clean_store(store):
@@ -225,12 +274,17 @@ def is_default_name(name):
     return str(name).startswith("Programme ") and str(name)[10:].isdigit()
 
 
-def learn(store, profile, minutes, kwh=None):
+def learn(store, profile, minutes, kwh=None, now=None):
     """Add a finished cycle to the store. Returns (programme, created, matched_before).
 
     matched_before is the programme's cycle count before this one joined it, so a
     caller can tell a programme it already knew (>= 1) from one it has just made (0).
+    A cycle too short to compare (see learnable) is never added: (None, False, 0).
+    When the store is full, the programme seen once longest ago and never named
+    makes way for the new one; only when there is none is (None, False, 0) returned.
     """
+    if not learnable(minutes, profile):
+        return None, False, 0
     best, best_score = None, None
     for prog in store["programmes"]:
         if not length_fits(minutes, prog):
@@ -251,7 +305,10 @@ def learn(store, profile, minutes, kwh=None):
                 merged.append(old[i])
             else:
                 merged.append(profile[i])
-        best["profile"] = merged
+        # The profile follows the programme's usual length, not its longest run.
+        best["profile"] = merged[:max(1, min(len(merged), int(round(best["minutes"]))))]
+        if now is not None:
+            best["last"] = float(now)
         if kwh is not None and kwh > 0:
             kn = best.get("kwh_n", 0)
             best["kwh"] = (best.get("kwh", 0.0) * kn + kwh) / (kn + 1)
@@ -259,7 +316,12 @@ def learn(store, profile, minutes, kwh=None):
         best["count"] = n + 1
         return best, False, before
     if len(store["programmes"]) >= MAX_PROGRAMMES:
-        return None, False, 0
+        spare = [p for p in store["programmes"]
+                 if p["count"] == 1 and is_default_name(p["name"])]
+        if not spare:
+            return None, False, 0
+        oldest = min(spare, key=lambda p: p.get("last") or 0.0)
+        store["programmes"].remove(oldest)
     pid = store["next_id"]
     store["next_id"] = pid + 1
     prog = {
@@ -270,6 +332,7 @@ def learn(store, profile, minutes, kwh=None):
         "kwh": float(kwh) if kwh is not None and kwh > 0 else 0.0,
         "kwh_n": 1 if kwh is not None and kwh > 0 else 0,
         "profile": list(profile),
+        "last": float(now) if now is not None else 0.0,
     }
     store["programmes"].append(prog)
     return prog, True, 0
@@ -279,7 +342,9 @@ def match_running(bins, elapsed_seconds, store):
     """Best programme for a cycle still running, or None when not (yet) clear.
 
     Returns {"programme", "score", "remaining_minutes", "progress", "confidence"}
-    or None. Only programmes seen MIN_CYCLES_TO_MATCH times are offered.
+    or None. Only programmes seen MIN_CYCLES_TO_MATCH times are offered, but
+    every programme counts as a rival: if the closest is one seen only once, or
+    any other comes within AMBIGUOUS_GAP of the best, there is no answer yet.
     """
     elapsed_bins = int(elapsed_seconds // BIN_SECONDS)
     if elapsed_bins < MIN_MATCH_BLOCKS * BLOCK_BINS:
@@ -287,8 +352,6 @@ def match_running(bins, elapsed_seconds, store):
     run_blocks = _blocks(_bin_means(bins), elapsed_bins)
     scored = []
     for prog in store["programmes"]:
-        if prog["count"] < MIN_CYCLES_TO_MATCH:
-            continue
         mean = float(prog["minutes"])
         # A cycle already well past a programme's length is not that programme.
         if elapsed_seconds / 60.0 > mean * (1 + LENGTH_TOLERANCE) + BLOCK_BINS:
@@ -300,6 +363,8 @@ def match_running(bins, elapsed_seconds, store):
         return None
     scored.sort(key=lambda item: item[0])
     best_score, best = scored[0]
+    if best["count"] < MIN_CYCLES_TO_MATCH:
+        return None
     if len(scored) > 1 and scored[1][0] - best_score < AMBIGUOUS_GAP:
         return None
     elapsed_min = elapsed_seconds / 60.0
@@ -314,11 +379,14 @@ def match_running(bins, elapsed_seconds, store):
 
 
 def summary(store, limit=240):
-    """One line for a dashboard: 'Cottons 40 (5 cycles, about 62 min); ...'."""
+    """One line for a dashboard: 'Cottons 40 (5 cycles, about 62 min, about 0.9 kWh); ...'."""
     parts = []
     for prog in store["programmes"]:
         cycles = "1 cycle" if prog["count"] == 1 else f"{prog['count']} cycles"
-        parts.append(f"{prog['name']} ({cycles}, about {int(round(prog['minutes']))} min)")
+        energy = ""
+        if prog.get("kwh_n", 0) >= 1 and prog.get("kwh", 0) > 0:
+            energy = f", about {prog['kwh']:.1f} kWh"
+        parts.append(f"{prog['name']} ({cycles}, about {int(round(prog['minutes']))} min{energy})")
     text = "; ".join(parts)
     return text if len(text) <= limit else text[:limit - 3] + "..."
 
@@ -357,5 +425,5 @@ def save_file(path, devices):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump({"version": FILE_VERSION, "devices": devices}, fh)
+        json.dump({"version": FILE_VERSION, "devices": devices}, fh, allow_nan=False)
     os.replace(tmp, path)

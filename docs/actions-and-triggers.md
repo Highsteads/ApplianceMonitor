@@ -7,7 +7,7 @@ nav_order: 6
 
 ## Triggers
 
-The plugin has six events you can build Indigo triggers on, for anything beyond its own alerts — switching a light on, speaking an announcement, or sending a message through another plugin.
+The plugin has eight events you can build Indigo triggers on, for anything beyond its own alerts — switching a light on, speaking an announcement, or sending a message through another plugin.
 
 | Event | When it runs |
 |---|---|
@@ -17,6 +17,8 @@ The plugin has six events you can build Indigo triggers on, for anything beyond 
 | **Appliance Monitor: Cycle Overrun** | Once, when a cycle has run longer than the appliance's **Warn if a cycle runs longer than** setting. |
 | **Appliance Monitor: Emptied (door opened after cycle)** | Once, when the door sensor shows the door opened after a finished cycle. Needs a door sensor. |
 | **Appliance Monitor: Empty-It Reminder** | Each time a reminder to empty the appliance is due, up to the most set, until the door is opened. Needs a door sensor and a reminder interval. |
+| **Appliance Monitor: Programme Recognised** | Once a cycle, when the running cycle is first recognised as a learned programme. Needs programme learning. |
+| **Appliance Monitor: Nearly Finished** | Once a cycle, when a recognised programme has about 10 minutes or less to go. Needs programme learning. |
 
 A fridge or freezer has two more, **Fridge or Freezer: Problem** and **Fridge or Freezer: Back to Normal**, described on the [Fridges and freezers](fridges-and-freezers.md) page.
 

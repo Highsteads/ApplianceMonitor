@@ -11,3 +11,6 @@ select = ["F"]
 # and every test that takes one as an argument reads to Pyflakes as a
 # redefinition (F811). CI was red on main from 10-Dec-2026 on exactly this.
 "tests/test_audit_fixes.py" = ["F811"]
+"tests/test_review_a_cooling.py" = ["F811"]
+"tests/test_review_a_programmes.py" = ["F811"]
+"tests/test_merge_1_16_0.py" = ["F811"]
