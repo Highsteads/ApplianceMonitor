@@ -49,6 +49,11 @@ The three times marked **(epoch)** are stored as a count of seconds since 1 Janu
 | **Last Cycle Cost (GBP)** | What it cost, in pounds: the energy used times the price below. It shows **—** when there is no cost to show. |
 | **Last Cycle Rate (p/kWh)** | The price, in pence per kWh, used to work out that cost. |
 | **Last Cycle Priced By** | *house energy cost* when the cycle was priced at what the house's energy cost while it ran (the two **House energy** settings), or *import rate* when it used the rate variable. |
+| **Last Cycle Result** | *finished*, or *interrupted* when the cycle lost its power part-way and was recorded as cut short. Blank for a cycle recorded before 1.16.0. |
+| **Last Cycle Cut Short** | True when the last cycle was cut short. Only ever true with the cut-short setting above 0. |
+| **Why The Last Cycle Was Cut Short** | *offline* when the meter stopped answering, *switched* when the plug's own switch was turned off. |
+| **Message Held For Quiet Hours** | The message waiting for quiet hours to end, as the plugin keeps it, or blank when none is waiting. |
+| **Last Finished Cycle Record** and **Joined Cycle Record** | The plugin's own notes for joining a restart into the same cycle. Blank unless that setting is used. |
 
 ### Totals
 

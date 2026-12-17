@@ -9,7 +9,7 @@ The plugin sends its own alerts by Pushover and by email, so you do not need to 
 
 ## Which alerts go out
 
-There are four alerts, each with its own tick box in the appliance's settings:
+There are these alerts, each with its own tick box or setting in the appliance's settings:
 
 | Tick box | When it goes out | Ticked to start with |
 |---|---|---|
@@ -17,12 +17,18 @@ There are four alerts, each with its own tick box in the appliance's settings:
 | **Notify on door ready** | When the door-ready delay has passed after the power stopped. | Yes |
 | **Notify on socket reminder** | When the socket-reminder delay has passed after the power stopped, if no new cycle has started. Not sent when the meter is a plug whose own switch is already off. | Yes |
 | **Notify on overrun** | When a cycle runs longer than **Warn if a cycle runs longer than (min)**. | No |
+| **Notify on cut short** | When a cycle loses its power part-way and is recorded as cut short, such as *The washing machine stopped at 2:18am, 9 minutes into its cycle, because its meter stopped answering ... It used about 0.3 kWh before then. Check it before you open the door.* Needs **Count a cycle cut short** above 0. Built from the documents, not yet proven on a real appliance. | No |
+| **Notify on empty-it reminder** | Each reminder to empty it, with or without a door sensor. | Yes, once an interval is set |
+| **Tell me when its programme is recognised** | Once a cycle, naming the programme and when it should finish. Needs **Learn programmes**. | No |
+| **Tell me when about this many minutes are left** | Once a cycle, with the expected finish time. Needs **Learn programmes**. | 0, off |
 
 The same tick boxes decide what goes by Pushover and what goes by email, so an alert you have not ticked goes by neither.
 
 A cycle that runs far too long runs the **Cycle Overrun** trigger, as the [Actions and triggers](actions-and-triggers.md) page explains, and sends an alert of its own only when **Notify on overrun** is ticked.
 
 Untick **Send by Pushover** for an appliance that alerts by email only; the plugin then stays quiet about Pushover rather than warning on every alert.
+
+**Quiet hours** hold the finished, socket and empty-it messages until the hours end, then send only the latest, saying when the cycle finished; the started, recognised and nearly done messages are not sent in those hours, and cut-short and overrun messages go at once. The [Settings](settings.md) page has the details.
 
 An alert that fell due while the plugin was stopped is not sent late. A reminder about a cycle that finished on an earlier day says so, such as *finished at 4pm yesterday*.
 

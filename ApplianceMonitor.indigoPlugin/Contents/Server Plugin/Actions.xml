@@ -26,6 +26,16 @@
         </ConfigUI>
     </Action>
 
+    <Action id="markEmptied" deviceFilter="self.applianceMonitor" uiPath="ApplianceActions">
+        <Name>Mark as Emptied</Name>
+        <CallbackMethod>actionMarkEmptied</CallbackMethod>
+        <ConfigUI>
+            <Field id="instructions" type="label" fontSize="small">
+                <Label>Does what opening the door does after a finished cycle: the load counts as emptied, the reminders to empty it stop, the Emptied event fires, and a message held for quiet hours is withdrawn. For an appliance with no door sensor, or one whose opening was missed. Put it on a button or a control page.</Label>
+            </Field>
+        </ConfigUI>
+    </Action>
+
     <Action id="sendTestNotification" deviceFilter="self" uiPath="ApplianceActions">
         <Name>Send Test Notification</Name>
         <CallbackMethod>actionSendTestNotification</CallbackMethod>

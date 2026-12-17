@@ -25,6 +25,15 @@ Others: a red meter fault clears after a restart once the meter reads again; a k
 - **Send by Pushover** on each appliance and fridge monitor: untick it to alert by email only.
 - **Meter online state key** on the fridge monitor, as appliances have. Words such as *online* or *available* count as online.
 
+**What other monitors have, added.** After a look at the other appliance monitors for Indigo, Home Assistant and ioBroker, six small features they have. Each is off until you set it, so an appliance you already have behaves as before.
+
+- **Quiet hours**: a start and end time on each appliance. A finished, socket or empty-it message in those hours is held and sent when they end, saying when the cycle finished (*finished at 2:10am*); only the latest goes. Started, recognised and nearly done messages are not sent in them, and cut-short and overrun messages are never held. A held message survives a restart.
+- **Mark as Emptied**, an action and a menu item, does what opening the door does, so the reminders to empty it stop. The reminders now work without a door sensor.
+- **Tell me when about this many minutes are left**, with the expected finish time, for appliances that learn programmes; the **Nearly Finished** trigger moves to the same time. **Tell me when its programme is recognised** sends the programme and when it should finish.
+- **Join a restart within this many minutes into the same cycle**, for a dryer's anti-crease turns: one cycle, one finished message, its energy and cost added up.
+- **Count a cycle cut short after its power is lost for**: a cycle whose meter goes offline, or whose plug is switched off, part-way through is recorded as cut short, not finished, with new states **Last Cycle Result** and **Last Cycle Cut Short**, a **Cycle Cut Short** trigger and an optional message.
+- **Show All Appliances** in the plugin menu says in sentences what is running, which loads wait to be emptied and how each fridge or freezer is; **Show Plugin Info** carries the same one-line summary.
+
 **Behaviour that changes on purpose.**
 
 - Switching an appliance off at the wall while it is finishing or waiting for the door now shows **off** after about a minute (three readings in a row), so a Wi-Fi blip does not split a wash in two.
@@ -32,7 +41,7 @@ Others: a red meter fault clears after a restart once the meter reads again; a k
 - A cycle under ten minutes is not learned as a programme.
 - A fridge or freezer whose compressor hardly ever stops is not judged on how long it runs, and its device says so in words.
 
-**Not yet proven.** The new triggers, the Finish Cycle Now action and the check for a compressor that hardly stops were built from the code and tested with stand-in devices; none has yet run on a real appliance. If you try them, please report how they get on.
+**Not yet proven.** The new triggers, the Finish Cycle Now action, the check for a compressor that hardly stops, and all six features above were built from the code and the documents and tested with stand-in devices; none has yet run on a real appliance. If you try them, please report how they get on.
 
 ## 1.15.0 — 16 December 2026
 

@@ -6,6 +6,26 @@
         <CallbackMethod>menuDumpState</CallbackMethod>
     </MenuItem>
 
+    <MenuItem id="showAllAppliances">
+        <Name>Show All Appliances</Name>
+        <CallbackMethod>menuShowAllAppliances</CallbackMethod>
+    </MenuItem>
+
+    <MenuItem id="markEmptied">
+        <Name>Mark Appliance as Emptied...</Name>
+        <CallbackMethod>menuMarkEmptied</CallbackMethod>
+        <ButtonTitle>Mark as Emptied</ButtonTitle>
+        <ConfigUI>
+            <Field id="appliance" type="menu">
+                <Label>Appliance:</Label>
+                <List class="indigo.devices" filter="self.applianceMonitor"/>
+            </Field>
+            <Field id="instructions" type="label" fontSize="small">
+                <Label>Does what opening the door does after a finished cycle: the reminders to empty it stop.</Label>
+            </Field>
+        </ConfigUI>
+    </MenuItem>
+
     <MenuItem id="toggleTimestamps">
         <Name>Toggle Timestamps in Log (on/off)</Name>
         <CallbackMethod>menuToggleTimestamps</CallbackMethod>

@@ -37,6 +37,8 @@ The starting names are the ones my Shelly Direct plugin uses. For another meter,
 | Setting | What it does | To start with |
 |---|---|---|
 | **Learn programmes and show time left** | Remembers each cycle's power pattern, groups cycles that look alike into programmes, and once a programme has run twice, names it while a later cycle runs and shows the minutes left. See [How it works](how-it-works.md). Not yet proven on a real appliance. | Unticked |
+| **Tell me when about this many minutes are left** | Sends one message a cycle when a recognised programme has about this many minutes to go, saying when it should finish, such as *The washing machine should finish in about 15 minutes, at about 11:40am, if its Cottons 40 programme runs as usual.* The **Nearly Finished** trigger moves to the same time. Needs **Learn programmes**. 0 sends nothing and leaves the trigger at 10 minutes. Built from the documents, not yet proven on a real appliance. | 0 |
+| **Tell me when its programme is recognised** | Sends one message a cycle naming the programme and when it should finish. Needs **Learn programmes**. Built from the documents, not yet proven on a real appliance. | Unticked |
 
 ### Deciding when a cycle starts and ends
 
@@ -47,6 +49,8 @@ The starting names are the ones my Shelly Direct plugin uses. For another meter,
 | **End-of-cycle debounce (min)** | How long the power must stay low before the cycle counts as ended, so a rest in the middle of a cycle is not taken as the end. 0 ends the cycle on the first low reading, which only suits an appliance that never rests part-way through. | 3 |
 | **Ignore cycles shorter than (min)** | A finished cycle shorter than this is thrown away — nothing is recorded and no door-ready or socket-reminder alert or trigger follows — and the Event Log says so. It stops a short burst of standby power being reported as a wash. 0 switches it off. | 0 |
 | **Ignore cycles peaking below (W)** | A finished cycle whose highest reading never reached this is thrown away in the same way. Set it well above standby but below the appliance's real running draw. 0 switches it off. | 0 |
+| **Count a cycle cut short after its power is lost for (min)** | When the meter goes offline, or a plug's own switch turns off, part-way through a running cycle and stays that way this long, the cycle is recorded as cut short rather than finished: **cycleInterrupted** becomes true, **lastCycleResult** reads *interrupted*, its energy is kept as far as it is known, and no finished or door message follows. 0 keeps the cycle open as before, so a Wi-Fi blip never ends a wash. Built from the documents, not yet proven on a real appliance. | 0 |
+| **Join a restart within this many minutes into the same cycle** | For a tumble dryer's anti-crease turns, or a dishwasher that rests a long time. A cycle that starts again this soon after it finished is joined back: one cycle, one finished message, its minutes, energy and cost added up, counted once. The finished and empty-it messages wait until the window has passed. A load already emptied is never joined. It must be shorter than the socket-reminder delay. 0 never joins. Built from the documents, not yet proven on a real appliance. | 0 |
 | **Warn if a cycle runs longer than (min)** | Runs the **Cycle Overrun** trigger and puts a warning in the Event Log, once, if a cycle is still going after this long, and sends an alert if **Notify on overrun** is ticked. It does not end the cycle: **Finish Cycle Now** does. It must be longer than the debounce time. 0 switches it off. | 0 |
 
 ### Checking the meter is working
@@ -65,7 +69,7 @@ Not yet proven on a real appliance.
 | **Door sensor (optional)** | A contact sensor on the appliance's door. Leave it as none to ignore the door. It cannot be the appliance itself. | none |
 | **Door sensor state name** | The name of the sensor's reading that says whether the door is open. Indigo will not save a name the sensor does not have. | `onOffState` |
 | **Door is open when that state is** | Which value means open: true or on, or false or off. A reading that says *open* or *closed* in words is read as it says, whatever this is set to. | True or on |
-| **Remind me to empty it every (min)** | Needs a door sensor. After the cycle ends and the door-ready delay has passed, sends a reminder this often until the door is opened. 0 means no reminders. | 0 |
+| **Remind me to empty it every (min)** | After the cycle ends and the door-ready delay has passed, sends a reminder this often until the door is opened or you use **Mark as Emptied**. It works without a door sensor too: then only **Mark as Emptied** stops the reminders before the most below have gone, and each one says so. 0 means no reminders. | 0 |
 | **Most reminders to send** | The most reminders for one cycle. The appliance stays in **doorWait** until the last has gone. | 3 |
 | **Notify on empty-it reminder** | Send the reminder by Pushover, and by email where that is switched on. The Empty-It Reminder trigger runs either way. | Ticked |
 | **Empty-it reminder title** | The title of the reminder. Blank gives "Empty the washing machine", with your name. | blank |
@@ -77,6 +81,13 @@ Not yet proven on a real appliance.
 | **Door-ready delay (min)** | How long after the power stops the door-ready alert and trigger go out. Set it to the time your appliance keeps its door locked, or to 0 if it has no door lock: the alert then goes out as soon as the cycle is recorded and does not mention the door. It runs from the moment the power stopped, not from the end of the debounce time. | 2 |
 | **Socket-reminder delay (min)** | How long after the power stops the socket reminder and trigger go out, if no new cycle has started. It must be longer than the door-ready delay. | 30 |
 
+### Quiet hours
+
+| Setting | What it does | To start with |
+|---|---|---|
+| **Quiet hours start** and **Quiet hours end** | A clock time each, such as 22:00 and 7:00. A finished, socket or empty-it message that falls in these hours is held, and sent when they end, saying when the cycle finished, such as *The washing machine finished at 2:10am after 62 minutes*. Only the latest held message goes. Started, recognised and nearly done messages in these hours are not sent at all. A cut-short or overrun message is never held, and the triggers run as usual. The hours can cross midnight. A held message survives a restart, is dropped after a day, and is withdrawn if the appliance starts again, the door opens or you use **Mark as Emptied**. Fill in both or neither; blank means no quiet hours. | blank |
+| **Quiet hours time zone** | The time zone the hours are read in, by name, such as Europe/London. Blank means Europe/London. | blank |
+
 ### Pushover
 
 | Setting | What it does | To start with |
@@ -85,6 +96,7 @@ Not yet proven on a real appliance.
 | **Notify on cycle start** | Send an alert when a cycle starts. | Unticked |
 | **Notify on door ready** | Send an alert when the door is ready. | Ticked |
 | **Notify on socket reminder** | Send the reminder to switch the socket off. No reminder goes when the meter is a plug whose own switch is already off. | Ticked |
+| **Notify on cut short** | Send a message when a cycle is cut short. Needs **Count a cycle cut short** above 0. Built from the documents, not yet proven on a real appliance. | Unticked |
 | **Notify on overrun** | Send an alert when a cycle runs longer than **Warn if a cycle runs longer than (min)**. | Unticked |
 | **Name used in messages** | What the alerts call the appliance, as you would say it after "the", such as washing machine. Blank works it out from the device's name. | blank |
 | **Cycle-started title** | The title of the cycle-start alert. Blank gives the name and "started", such as "Washing machine started". | blank |
@@ -96,7 +108,7 @@ Not yet proven on a real appliance.
 | **Pushover user token (optional)** | A Pushover user key to send the alerts to instead of the person set up in the Pushover plugin. Leave it blank to use that person. | blank |
 | **Also notify (extra Pushover users)** | More Pushover user keys, or a delivery group key, separated by commas. Each gets a copy as well. | blank |
 
-The three **Notify on** tick boxes also decide which alerts are emailed.
+The **Notify on** tick boxes also decide which alerts are emailed.
 
 ### Email
 
@@ -117,5 +129,8 @@ When you click **Save**, the plugin checks the settings and Indigo will not clos
 - a socket-reminder delay that is not longer than the door-ready delay,
 - a cycle-length warning that is not longer than the debounce time,
 - a door sensor that does not exist, or the appliance as its own door sensor, or a state name the sensor does not have,
-- reminders to empty it without a door sensor, or a most-reminders figure below 1,
+- a most-reminders figure below 1 when reminders are set,
+- only one quiet-hours time, a time that is not a 24-hour clock time such as 22:00, the same time for both, or a time zone name it does not know,
+- an almost-done time or the programme-recognised message without **Learn programmes**,
+- a join-a-restart window that is not shorter than the socket-reminder delay,
 - a negative number in any of the minutes or watts boxes.

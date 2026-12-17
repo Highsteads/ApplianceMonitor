@@ -329,7 +329,9 @@ def test_validation_accepts_a_good_sensor(plugin, appliance, meter, door):
     ({"doorSensorDeviceId": "999"}, "doorSensorDeviceId"),
     ({"doorSensorDeviceId": "100"}, "doorSensorDeviceId"),
     ({"doorSensorDeviceId": "300", "doorSensorStateKey": "nope"}, "doorSensorStateKey"),
-    ({"unloadReminderMinutes": "10"}, "unloadReminderMinutes"),
+    # 1.16.0: reminders no longer need a door sensor (Mark as Emptied stops
+    # them), so unloadReminderMinutes 10 alone is accepted now; see
+    # test_rival_features.py.
     ({"unloadReminderMinutes": "-5"}, "unloadReminderMinutes"),
     ({"doorSensorDeviceId": "300", "unloadReminderMinutes": "10", "unloadReminderMax": "0"}, "unloadReminderMax"),
 ])

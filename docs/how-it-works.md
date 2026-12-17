@@ -53,6 +53,8 @@ Later, when the **socket-reminder delay** has passed, again measured from the mo
 
 The door-ready and socket-reminder triggers run at these times whether or not you have ticked the matching alerts, and the plugin goes back to **idle** either way.
 
+With **Join a restart within this many minutes** set, a cycle that starts again within that time, before the load has been emptied, is the same cycle carrying on, such as a dryer's anti-crease turn. It is joined back: one cycle, counted once, with its minutes from the first start to the last stop and its energy and cost added up. The finished and empty-it messages wait until the window has passed, so only one goes out. Built from the documents, not yet proven on a real appliance.
+
 If the power rises to the run threshold again before then, a new cycle has started. The plugin goes straight back to **running**, and the door-ready alert and socket reminder for the old cycle are not sent.
 
 ## When the meter goes offline
@@ -63,7 +65,9 @@ If the meter says it is offline while the appliance is **idle**, **finishing** o
 
 The meter's online reading can be true or false, or a word such as *online*, *offline*, *available* or *unavailable*. A word that says neither is taken as online, and the Event Log says so once.
 
-While the appliance is **running**, the plugin takes no notice of the meter being offline, so a Wi-Fi hiccup in the middle of a wash does not lose the cycle. If the meter stays offline for two hours while a cycle runs, the Event Log warns once; use **Finish Cycle Now** or **Reset Appliance to Idle** if the appliance was switched off.
+With **Count a cycle cut short after its power is lost for** set, a meter that goes offline while a cycle is running, or a plug whose own switch is turned off part-way through, and stays that way that long, means the cycle was cut short. It is recorded with what is known of its length and energy, **cycleInterrupted** is true and **lastCycleResult** reads *interrupted*, the **Cycle Cut Short** trigger runs and, if ticked, a message says so. No door-ready message follows. Built from the documents, not yet proven on a real appliance.
+
+Without that setting, while the appliance is **running**, the plugin takes no notice of the meter being offline, so a Wi-Fi hiccup in the middle of a wash does not lose the cycle. If the meter stays offline for two hours while a cycle runs, the Event Log warns once; use **Finish Cycle Now** or **Reset Appliance to Idle** if the appliance was switched off.
 
 ## After the plugin has been stopped
 

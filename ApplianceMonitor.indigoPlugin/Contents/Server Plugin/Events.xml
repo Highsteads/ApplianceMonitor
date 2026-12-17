@@ -63,7 +63,7 @@
         <Name>Appliance Monitor: Emptied (door opened after cycle)</Name>
         <ConfigUI>
             <Field id="instructions" type="label" fontSize="small">
-                <Label>Fires once when the door sensor shows the door opened after a finished cycle, which means the load has been taken out. Needs the appliance's door sensor setting.</Label>
+                <Label>Fires once when the door sensor shows the door opened after a finished cycle, which means the load has been taken out, or when Mark as Emptied is used.</Label>
             </Field>
             <Field id="applianceDevice" type="menu">
                 <Label>Appliance:</Label>
@@ -76,7 +76,7 @@
         <Name>Appliance Monitor: Empty-It Reminder</Name>
         <ConfigUI>
             <Field id="instructions" type="label" fontSize="small">
-                <Label>Fires each time a reminder to empty the appliance is due, up to the most set for it, until the door is opened. Needs the door sensor and a reminder interval.</Label>
+                <Label>Fires each time a reminder to empty the appliance is due, up to the most set for it, until the door is opened or Mark as Emptied is used. Needs a reminder interval; the door sensor is optional.</Label>
             </Field>
             <Field id="applianceDevice" type="menu">
                 <Label>Appliance:</Label>
@@ -102,7 +102,20 @@
         <Name>Appliance Monitor: Nearly Finished</Name>
         <ConfigUI>
             <Field id="instructions" type="label" fontSize="small">
-                <Label>Fires once a cycle, when a recognised programme has about 10 minutes or less to go. Needs programme learning switched on for the appliance.</Label>
+                <Label>Fires once a cycle, when a recognised programme has about 10 minutes or less to go, or the minutes set in the appliance's almost-done setting. Needs programme learning switched on for the appliance.</Label>
+            </Field>
+            <Field id="applianceDevice" type="menu">
+                <Label>Appliance:</Label>
+                <List class="indigo.devices" filter="self.applianceMonitor"/>
+            </Field>
+        </ConfigUI>
+    </Event>
+
+    <Event id="cycleInterrupted">
+        <Name>Appliance Monitor: Cycle Cut Short</Name>
+        <ConfigUI>
+            <Field id="instructions" type="label" fontSize="small">
+                <Label>Fires when a running cycle loses its power part-way (the meter offline, or the plug switched off) for longer than the appliance's cut-short setting. Needs that setting above 0.</Label>
             </Field>
             <Field id="applianceDevice" type="menu">
                 <Label>Appliance:</Label>
