@@ -53,7 +53,7 @@ Later, when the **socket-reminder delay** has passed, again measured from the mo
 
 The door-ready and socket-reminder triggers run at these times whether or not you have ticked the matching alerts, and the plugin goes back to **idle** either way.
 
-With **Join a restart within this many minutes** set, a cycle that starts again within that time, before the load has been emptied, is the same cycle carrying on, such as a dryer's anti-crease turn. It is joined back: one cycle, counted once, with its minutes from the first start to the last stop and its energy and cost added up. The finished and empty-it messages wait until the window has passed, so only one goes out. Built from the documents, not yet proven on a real appliance.
+With **Join a restart within this many minutes** set, a cycle that starts again within that time, before the load has been emptied, is the same cycle carrying on, such as a dryer's anti-crease turn. It is joined back: one cycle, counted once, with its minutes from the first start to the last stop and its energy and cost added up. The finished and empty-it messages wait until the window has passed, so only one goes out. A restart after the door sensor saw the load emptied, or after **Mark as Emptied**, is a new cycle; with neither, any restart in the window is joined. **Warn if a cycle runs longer than** counts from the last start, so the time it stood finished is not taken as running. Built from the documents, not yet proven on a real appliance.
 
 If the power rises to the run threshold again before then, a new cycle has started. The plugin goes straight back to **running**, and the door-ready alert and socket reminder for the old cycle are not sent.
 

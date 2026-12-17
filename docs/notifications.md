@@ -28,7 +28,7 @@ A cycle that runs far too long runs the **Cycle Overrun** trigger, as the [Actio
 
 Untick **Send by Pushover** for an appliance that alerts by email only; the plugin then stays quiet about Pushover rather than warning on every alert.
 
-**Quiet hours** hold the finished, socket and empty-it messages until the hours end, then send only the latest, saying when the cycle finished; the started, recognised and nearly done messages are not sent in those hours, and cut-short and overrun messages go at once. The [Settings](settings.md) page has the details.
+**Quiet hours** hold the finished, socket and empty-it messages until the hours end, then send the finished message and the latest reminder, saying when the cycle finished (a socket reminder only if the socket is still on); the started, recognised and nearly done messages are not sent in those hours, and cut-short and overrun messages go at once. The [Settings](settings.md) page has the details.
 
 An alert that fell due while the plugin was stopped is not sent late. A reminder about a cycle that finished on an earlier day says so, such as *finished at 4pm yesterday*.
 

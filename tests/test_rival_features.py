@@ -104,7 +104,12 @@ def check_wording(text):
 # 1. Quiet hours
 # ======================================================================
 
-QUIET = {"quietStart": "22:00", "quietEnd": "07:00"}
+QUIET = {"quietStart": "22:00", "quietEnd": "07:00", "quietTimeZone": "Europe/London"}
+
+
+def held_events(dev):
+    raw = dev.states.get("heldNotice") or ""
+    return [i["event"] for i in json.loads(raw)["items"]] if raw else []
 
 
 @pytest.fixture
@@ -120,13 +125,14 @@ def quiet(plugin, appliance):
     (6, 59, True), (7, 0, False), (12, 0, False),
 ])
 def test_a_window_that_crosses_midnight(plugin_mod, appliance, hour, minute, inside):
-    appliance.pluginProps.update(QUIET)
+    appliance.pluginProps.update(QUIET)                   # named zone: London
     day = 18 if hour >= 12 else 19
     assert plugin_mod._in_quiet(appliance, london(2026, 12, day, hour, minute)) is inside
 
 
 def test_a_window_inside_one_day_and_summer_time(plugin_mod, appliance):
-    appliance.pluginProps.update({"quietStart": "13:00", "quietEnd": "14:30"})
+    appliance.pluginProps.update({"quietStart": "13:00", "quietEnd": "14:30",
+                                  "quietTimeZone": "Europe/London"})
     assert plugin_mod._in_quiet(appliance, london(2026, 7, 1, 13, 45))      # BST
     assert not plugin_mod._in_quiet(appliance, london(2026, 7, 1, 14, 30))
     assert not plugin_mod._in_quiet(appliance, london(2026, 7, 1, 12, 59))
@@ -154,7 +160,7 @@ def test_a_finish_in_quiet_hours_is_held_and_sent_when_they_end(
     stop(plugin, quiet, meter, clock, 12)
     assert "doorReady" in events(indigo_mod)          # the event is not held
     assert pushover.sent == []                       # the started message was not sent
-    assert json.loads(quiet.states["heldNotice"])["event"] == "doorReady"
+    assert held_events(quiet) == ["doorReady"]
     clock.now = london(2026, 12, 18, 6, 59, 20)
     stop(plugin, quiet, meter, clock, 1)
     assert pushover.sent == []
@@ -167,15 +173,18 @@ def test_a_finish_in_quiet_hours_is_held_and_sent_when_they_end(
     assert len(pushover.sent) == 1                   # sent once only
 
 
-def test_only_the_latest_held_message_is_sent(plugin, quiet, meter, clock, pushover):
-    quiet.pluginProps["notifySocketReminder"] = True
+def test_the_finished_message_is_kept_beside_the_latest_reminder(plugin, quiet, meter, clock,
+                                                                pushover):
+    quiet.pluginProps.update({"notifySocketReminder": True, "unloadReminderMinutes": "5",
+                              "unloadReminderMax": "2"})
     run(plugin, quiet, meter, clock)
-    stop(plugin, quiet, meter, clock, 12 + 90)       # door ready, then the socket reminder
-    assert json.loads(quiet.states["heldNotice"])["event"] == "socketReminder"
+    stop(plugin, quiet, meter, clock, 12 + 90)       # door ready, two reminders, the socket
+    assert held_events(quiet) == ["doorReady", "socketReminder"]
     clock.now = london(2026, 12, 18, 7, 0, 0)
     stop(plugin, quiet, meter, clock, 1)
-    assert titles(pushover) == ["Switch off the washer socket"]
+    assert titles(pushover) == ["Washer finished", "Switch off the washer socket"]
     assert "finished at 2:10am" in bodies(pushover)[0]
+    assert "finished at 2:10am" in bodies(pushover)[1]
 
 
 def test_a_held_message_survives_a_restart(plugin, plugin_mod, quiet, meter, clock, pushover):
@@ -196,6 +205,105 @@ def test_a_held_message_older_than_a_day_is_dropped(plugin, quiet, meter, clock,
     clock.now = london(2026, 12, 19, 7, 0, 0)
     stop(plugin, quiet, meter, clock, 1)
     assert pushover.sent == [] and not quiet.states["heldNotice"]
+
+
+def test_a_blank_zone_is_the_macs_own(plugin_mod, appliance, monkeypatch):
+    appliance.pluginProps.update({"quietStart": "22:00", "quietEnd": "07:00"})
+    assert plugin_mod._quiet_zone(appliance) is None
+    late = london(2026, 12, 18, 23, 0)
+    local_minute = (datetime.fromtimestamp(late).hour * 60 + datetime.fromtimestamp(late).minute)
+    expected = local_minute >= 22 * 60 or local_minute < 7 * 60
+    assert plugin_mod._in_quiet(appliance, late) is expected
+
+
+def test_the_start_minute_is_inside_and_the_end_minute_is_not(plugin_mod, appliance):
+    appliance.pluginProps.update({"quietStart": "13:00", "quietEnd": "14:00",
+                                  "quietTimeZone": "Europe/London"})
+    assert plugin_mod._in_quiet(appliance, london(2026, 12, 18, 13, 0))
+    assert not plugin_mod._in_quiet(appliance, london(2026, 12, 18, 12, 59, 59))
+    assert not plugin_mod._in_quiet(appliance, london(2026, 12, 18, 14, 0))
+    appliance.pluginProps.update({"quietStart": "22:00", "quietEnd": "07:00"})
+    assert plugin_mod._in_quiet(appliance, london(2026, 12, 18, 22, 0))
+    assert not plugin_mod._in_quiet(appliance, london(2026, 12, 18, 21, 59, 59))
+
+
+def test_a_held_socket_reminder_is_not_sent_once_the_plug_is_off(plugin, quiet, meter, clock,
+                                                                 pushover):
+    """H2: finished 10:50pm in quiet hours, the plug then went offline."""
+    quiet.pluginProps["notifySocketReminder"] = True
+    clock.now = london(2026, 12, 18, 22, 48, 0)
+    run(plugin, quiet, meter, clock)
+    stop(plugin, quiet, meter, clock, 12 + 90)       # socket reminder held at about 11:20pm
+    assert held_events(quiet) == ["doorReady", "socketReminder"]
+    meter.states["deviceOnline"] = False
+    stop(plugin, quiet, meter, clock, 2)
+    assert quiet.states["cycleState"] == "off"
+    assert held_events(quiet) == ["doorReady"]
+    clock.now = london(2026, 12, 19, 7, 0, 0)
+    stop(plugin, quiet, meter, clock, 1)
+    assert titles(pushover) == ["Washer finished"]      # no socket reminder
+
+
+def test_at_release_a_socket_reminder_is_skipped_when_the_plug_is_off(
+        plugin, quiet, meter, clock, pushover, indigo_mod):
+    class Relay(FakeDevice):
+        pass
+    indigo_mod.RelayDevice = Relay
+    relay = Relay(200, "Test Meter", states=dict(meter.states, onOffState=True))
+    indigo_mod.devices[200] = relay
+    quiet.pluginProps["notifySocketReminder"] = True
+    run(plugin, quiet, relay, clock)
+    stop(plugin, quiet, relay, clock, 12 + 90)
+    assert "socketReminder" in held_events(quiet)
+    relay.states["onOffState"] = False
+    clock.now = london(2026, 12, 18, 7, 0, 0)
+    stop(plugin, quiet, relay, clock, 1)
+    assert titles(pushover) == ["Washer finished"]
+
+
+def test_emptying_keeps_a_held_socket_reminder(plugin, quiet, meter, clock, pushover):
+    quiet.pluginProps.update({"notifySocketReminder": True})
+    run(plugin, quiet, meter, clock)
+    stop(plugin, quiet, meter, clock, 12 + 90)
+    assert held_events(quiet) == ["doorReady", "socketReminder"]
+    plugin.actionMarkEmptied(act(quiet))
+    assert held_events(quiet) == ["socketReminder"]
+    clock.now = london(2026, 12, 18, 7, 0, 0)
+    stop(plugin, quiet, meter, clock, 1)
+    assert titles(pushover) == ["Switch off the washer socket"]
+
+
+def test_opening_the_door_keeps_a_held_socket_reminder(plugin, quiet, meter, clock, pushover,
+                                                       indigo_mod):
+    door = FakeDevice(300, "Washer Door", states={"onOffState": False})
+    indigo_mod.devices[300] = door
+    quiet.pluginProps.update({"notifySocketReminder": True, "doorSensorDeviceId": "300",
+                              "doorSensorStateKey": "onOffState", "unloadReminderMinutes": "60",
+                              "unloadReminderMax": "1"})
+    plugin.deviceStartComm(quiet)
+    run(plugin, quiet, meter, clock)
+    stop(plugin, quiet, meter, clock, 12 + 90)       # held in doorWait for the reminder
+    assert quiet.states["cycleState"] == "doorWait"
+    assert held_events(quiet) == ["doorReady", "socketReminder"]
+    door.states["onOffState"] = True                 # opened: emptied
+    stop(plugin, quiet, meter, clock, 1)
+    assert quiet.states["loadEmptied"] is True
+    assert held_events(quiet) == ["socketReminder"]
+
+
+def test_a_sent_message_is_not_then_said_to_be_withdrawn(plugin, quiet, meter, clock, indigo_mod):
+    """Real Indigo may not refresh dev.states in the tick, so the release must
+    not be followed by a 'withdrawn' line for the message it has just sent."""
+    run(plugin, quiet, meter, clock)
+    stop(plugin, quiet, meter, clock, 12)
+    stale = dict(quiet.states)
+    clock.now = london(2026, 12, 18, 7, 0, 0)
+    indigo_mod.server.lines.clear()
+    plugin._release_held(quiet, clock.now)
+    quiet.states["heldNotice"] = stale["heldNotice"]     # Indigo has not caught up
+    plugin._withdraw_held(quiet, "the appliance has started again")
+    said = " ".join(m for m, _l in indigo_mod.server.lines)
+    assert "was sent" in said and "withdrawn" not in said
 
 
 def test_switching_quiet_hours_off_sends_the_held_message(plugin, quiet, meter, clock, pushover):
@@ -493,6 +601,50 @@ def test_a_joined_cycle_survives_a_restart(plugin, plugin_mod, joiner, meter, cl
     assert joiner.states["lastCycleEnergyKwh"] == pytest.approx(0.29, abs=0.001)
 
 
+def test_mark_as_emptied_does_not_switch_rejoin_off_for_good(plugin, appliance, meter, clock,
+                                                            indigo_mod, all_events):
+    """H1: no door sensor and no reminders; Mark as Emptied after load 1."""
+    appliance.pluginProps.update({"rejoinMinutes": "20"})
+    plugin.deviceStartComm(appliance)
+    run(plugin, appliance, meter, clock, ticks=30)
+    stop(plugin, appliance, meter, clock, 12)
+    plugin.actionMarkEmptied(act(appliance))
+    stop(plugin, appliance, meter, clock, 100)               # back to idle
+    run(plugin, appliance, meter, clock, ticks=30)           # load 2
+    assert appliance.states["loadEmptied"] is False
+    stop(plugin, appliance, meter, clock, 15)                # finished, 5 min ago
+    run(plugin, appliance, meter, clock, ticks=3)            # anti-crease turn
+    assert appliance.states["rejoinedFrom"]                  # joined
+    stop(plugin, appliance, meter, clock, 12 + 70)
+    assert appliance.states["cycleCount"] == 2
+    assert events(indigo_mod).count("cycleStarted") == 2
+
+
+def test_a_joined_cycle_is_not_held_to_the_minimums(plugin, joiner, meter, clock):
+    joiner.pluginProps["minCyclePeakWatts"] = "500"
+    plugin.deviceStartComm(joiner)
+    run(plugin, joiner, meter, clock, ticks=30)
+    stop(plugin, joiner, meter, clock, 12)
+    run(plugin, joiner, meter, clock, ticks=3, watts=100.0)  # a gentle one-minute turn
+    assert joiner.states["rejoinedFrom"]
+    stop(plugin, joiner, meter, clock, 12)
+    assert joiner.states["cycleCount"] == 1
+    assert joiner.states["lastCycleMinutes"] >= 10           # recorded, not thrown away
+
+
+def test_overrun_on_a_joined_cycle_counts_from_the_last_start(plugin, joiner, meter, clock,
+                                                             indigo_mod, all_events):
+    joiner.pluginProps["maxCycleMinutes"] = "15"
+    plugin.deviceStartComm(joiner)
+    run(plugin, joiner, meter, clock, ticks=30)              # 10 minutes
+    stop(plugin, joiner, meter, clock, 25)                   # about 8 minutes stood
+    run(plugin, joiner, meter, clock, ticks=15)              # 5 more minutes
+    assert joiner.states["rejoinedFrom"]
+    assert "cycleOverrun" not in events(indigo_mod)
+    run(plugin, joiner, meter, clock, ticks=35)              # past 15 min from the last start
+    assert "cycleOverrun" in events(indigo_mod)
+
+
 def test_rejoin_must_be_shorter_than_the_socket_reminder(plugin, appliance, meter):
     from test_door_sensor import valid_values
     bad = plugin.validateDeviceConfigUi(valid_values(rejoinMinutes="30"), "applianceMonitor", 100)
@@ -683,3 +835,127 @@ def test_counts_and_lists_read_as_words(plugin_mod):
     assert plugin_mod._say_count(12, "load") == "12 loads"
     assert plugin_mod._join_and(["a", "b", "c"]) == "a, b and c"
     assert plugin_mod._join_and(["a"]) == "a"
+
+
+# ======================================================================
+# Audit fixes (feature audit of d1fba91)
+# ======================================================================
+
+def test_a_late_month_cycle_does_not_put_the_totals_back(plugin, appliance):
+    appliance.states.update({"totalsMonth": "2027-01", "monthCycleCount": 2,
+                             "monthEnergyKwh": 1.5, "cycleCount": 40})
+    dec_31 = int(datetime(2026, 12, 31, 23, 50).timestamp())
+    plugin._add_to_totals(appliance, dec_31, 0.8, 0.2)
+    assert appliance.states["totalsMonth"] == "2027-01"
+    assert appliance.states["monthCycleCount"] == 2
+    assert appliance.states["monthEnergyKwh"] == 1.5
+    assert appliance.states["cycleCount"] == 41
+
+
+def test_a_new_month_still_rolls_forward(plugin, appliance):
+    appliance.states.update({"totalsMonth": "2026-11", "monthCycleCount": 9})
+    plugin._add_to_totals(appliance, int(datetime(2026, 12, 2, 9, 0).timestamp()), 0.5, None)
+    assert appliance.states["totalsMonth"] == "2026-12"
+    assert appliance.states["monthCycleCount"] == 1
+
+
+def test_recognised_near_its_end_sends_one_combined_message(plugin, learner, meter, clock,
+                                                           pushover):
+    full_cycle(plugin, learner, meter, clock, CYCLE_A)
+    full_cycle(plugin, learner, meter, clock, CYCLE_B)
+    learner.pluginProps.update({"almostDoneMinutes": "999", "notifyProgrammeRecognised": True,
+                                "notifyDoorReady": False, "notifySocketReminder": False,
+                                "notifyCycleStarted": False})
+    pushover.sent.clear()
+    full_cycle(plugin, learner, meter, clock, CYCLE_B)
+    assert titles(pushover) == ["Washer nearly done"]
+    assert "programme 1" in bodies(pushover)[0]
+
+
+def test_the_tick_time_is_kept_behind_a_meter_fault(plugin, appliance, meter, clock):
+    plugin.deviceStartComm(appliance)
+    run(plugin, appliance, meter, clock)
+    meter.states["powerWatts"] = "garbage"
+    for _ in range(60):                                   # 20 minutes of a fault
+        clock.advance(20)
+        plugin._tick_device(appliance)
+    assert clock.now - appliance.states["lastTickAt"] <= 120
+    plugin.deviceStartComm(appliance)                     # a restart now
+    assert appliance.states["cycleStartedAt"] > 0         # length still known
+
+
+def test_the_tick_time_is_kept_while_the_meter_is_offline(plugin, appliance, meter, clock):
+    plugin.deviceStartComm(appliance)
+    run(plugin, appliance, meter, clock)
+    meter.states["deviceOnline"] = False
+    meter.states["powerWatts"] = None
+    for _ in range(60):
+        clock.advance(20)
+        plugin._tick_device(appliance)
+    assert clock.now - appliance.states["lastTickAt"] <= 120
+
+
+def test_offline_while_finishing_is_a_finish_not_a_cut(plugin, cuttable, meter, clock,
+                                                      indigo_mod, all_events):
+    """Offline first seen while finishing (power had already stopped) is the
+    old 'switched off at the wall' case, not a cycle cut short."""
+    run(plugin, cuttable, meter, clock, ticks=30)
+    stop(plugin, cuttable, meter, clock, 2)
+    assert cuttable.states["cycleState"] == "finishing"
+    meter.states["deviceOnline"] = False
+    stop(plugin, cuttable, meter, clock, 4)
+    assert cuttable.states["cycleState"] == "off"
+    assert cuttable.states["lastCycleResult"] == "finished"
+    assert "cycleInterrupted" not in events(indigo_mod)
+
+
+def test_the_plug_switched_off_needs_three_readings(plugin, appliance, meter, clock, indigo_mod,
+                                                   all_events):
+    class Relay(FakeDevice):
+        pass
+    indigo_mod.RelayDevice = Relay
+    relay = Relay(200, "Test Meter", states=dict(meter.states, onOffState=True))
+    indigo_mod.devices[200] = relay
+    appliance.pluginProps.update({"interruptMinutes": "1"})
+    plugin.deviceStartComm(appliance)
+    run(plugin, appliance, relay, clock, ticks=15)
+    relay.states["onOffState"] = False
+    tick(plugin, appliance, relay, clock, 0.0)               # first reading off
+    tick(plugin, appliance, relay, clock, 0.0, seconds=90)   # long gap: time is up
+    assert "cycleInterrupted" not in events(indigo_mod)      # but only two readings
+    tick(plugin, appliance, relay, clock, 0.0)
+    assert "cycleInterrupted" in events(indigo_mod)
+
+
+def test_a_door_alert_within_the_debounce_of_the_socket_time_is_not_late(
+        plugin, appliance, meter, clock, indigo_mod, all_events):
+    plugin.deviceStartComm(appliance)
+    appliance.states.update({"cycleState": "doorWait", "cycleFinishedAt": clock.now - 31 * 60,
+                             "doorNotified": False, "socketNotified": False,
+                             "lowSince": 0})
+    tick(plugin, appliance, meter, clock, 0.0)
+    assert "doorReady" in events(indigo_mod)                 # 31 min < 30 + 3 debounce
+
+
+def test_the_tick_runs_under_the_cycle_lock(plugin, appliance, meter, clock):
+    import threading
+    plugin.deviceStartComm(appliance)
+    seen = []
+    real = plugin._tick_device_locked
+
+    def probe(dev):
+        result = {}
+
+        def other():
+            got = plugin.cycle_lock.acquire(blocking=False)
+            result["free"] = got
+            if got:
+                plugin.cycle_lock.release()
+        t = threading.Thread(target=other)
+        t.start()
+        t.join()
+        seen.append(result["free"])
+        return real(dev)
+    plugin._tick_device_locked = probe
+    tick(plugin, appliance, meter, clock, 0.0)
+    assert seen == [False]

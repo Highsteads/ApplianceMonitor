@@ -105,7 +105,7 @@
                 <Label>Join a restart within this many minutes into the same cycle:</Label>
             </Field>
             <Field id="label_rejoinMinutes_info" type="label">
-                <Label>For a tumble dryer's anti-crease turns, or a dishwasher that pauses for long. A cycle that starts again this soon after it finished is joined back: one cycle, one finished message, its energy and cost added up. The finished and empty-it messages wait until the window has passed. A load already emptied is never joined. Must be shorter than the socket-reminder delay. 0, the default, never joins. Built from the documents, not yet proven on a real appliance.</Label>
+                <Label>For a tumble dryer's anti-crease turns, or a dishwasher that pauses for long. A cycle that starts again this soon after it finished is joined back: one cycle, one finished message, its energy and cost added up. The finished and empty-it messages wait until the window has passed. A load the door sensor saw emptied, or marked with Mark as Emptied, is never joined; with neither, any restart in the window is joined. Must be shorter than the socket-reminder delay. 0, the default, never joins. Built from the documents, not yet proven on a real appliance.</Label>
             </Field>
 
             <Field id="separator1b" type="separator"/>
@@ -215,7 +215,7 @@
                 <Label>Quiet hours time zone:</Label>
             </Field>
             <Field id="label_quietHours_info" type="label">
-                <Label>A finished, socket or empty-it message that falls inside these hours is held and sent when they end, saying when the cycle finished; only the latest is sent. Started, recognised and nearly done messages inside them are not sent. A cut-short or overrun message always goes at once, and the Indigo events fire as usual. Blank times, the default, means no quiet hours. The time zone is a name such as Europe/London, which a blank one means.</Label>
+                <Label>A finished, socket or empty-it message that falls inside these hours is held and sent when they end, saying when the cycle finished: the finished message, then the latest reminder, and a socket reminder only if the socket is still on. Started, recognised and nearly done messages inside them are not sent. A cut-short or overrun message always goes at once, and the Indigo events fire as usual. Blank times, the default, means no quiet hours. The time zone is a name such as Europe/London; blank means this Mac's own zone, as the plugin's other times.</Label>
             </Field>
 
             <Field id="separator3" type="separator"/>

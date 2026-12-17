@@ -26,7 +26,7 @@
 #   events, cycleElapsedMinutes, cycle and month counts with kWh and cost,
 #   notify-on-overrun option. Cycles under ten minutes are not learned as
 #   programmes. Also (rivals' small features, each off by default): quiet
-#   hours that hold finished/door/empty-it notices (Europe/London, crosses
+#   hours that hold finished/door/empty-it notices (the Mac's zone, crosses
 #   midnight, kept in heldNotice across restarts); Mark as Emptied action and
 #   menu, and empty-it reminders without a door sensor; almost-done and
 #   programme-recognised notices with the finish time; rejoin a restart within
@@ -418,7 +418,6 @@ COOLING_MAX_RUN_WATTS  = 5000.0       # a run threshold above this is a typing m
 # Quiet hours (1.16.0). These notices wait for the end of the quiet hours and
 # only the latest is sent; these others would be out of date by then and are
 # not sent at all (their Indigo events still fire). Faults are never held.
-QUIET_DEFAULT_ZONE     = "Europe/London"
 QUIET_HELD_EVENTS      = ("doorReady", "unloadReminder", "socketReminder")
 QUIET_DROPPED_EVENTS   = ("cycleStarted", "almostDone", "programmeRecognised")
 HELD_MAX_SECONDS       = 86400        # a notice held longer than a day is dropped
@@ -760,12 +759,15 @@ def _parse_clock(text):
 
 
 def _quiet_zone(dev):
-    """The time zone quiet hours are kept in: the device's setting, else London."""
-    name = str(dev.pluginProps.get("quietTimeZone") or "").strip() or QUIET_DEFAULT_ZONE
+    """The time zone quiet hours are kept in: the device's setting, else None,
+    which is the Mac's own zone, as every other time this plugin reads."""
+    name = str(dev.pluginProps.get("quietTimeZone") or "").strip()
+    if not name:
+        return None
     try:
         return ZoneInfo(name)
     except Exception:
-        return ZoneInfo(QUIET_DEFAULT_ZONE)
+        return None
 
 
 def _quiet_window(dev):
@@ -1156,6 +1158,7 @@ class Plugin(indigo.PluginBase):
         self.prog_file_read  = False
         self.trace           = {}   # {dev.id: {"started": epoch, "bins": {}, "saved": epoch}}
         self.prog_last_name  = {}   # {dev.id: name last announced as identified}
+        self.held_mem        = {}   # {dev.id: heldNotice JSON as last written}
         self.door_rt         = {}   # {dev.id: {"prev": "open"|"closed"|None, "opened_finishing": bool,
                                     #           "fault": epoch of last door-sensor warning}}
         self.noted           = set()  # (dev.id, feature) already told "not yet proven"
@@ -1489,7 +1492,7 @@ class Plugin(indigo.PluginBase):
                 ZoneInfo(zone)
             except Exception:
                 errors["quietTimeZone"] = ("Not a time zone this Mac knows. Use a name such as "
-                                           "Europe/London, or leave it blank for that.")
+                                           "Europe/London, or leave it blank for this Mac's own zone.")
         almost = _i(valuesDict.get("almostDoneMinutes") or 0, -1)
         if almost < 0:
             errors["almostDoneMinutes"] = "Must be zero or a positive integer (minutes); 0 means no message."
@@ -1760,52 +1763,124 @@ class Plugin(indigo.PluginBase):
     # Quiet hours (1.16.0)
     # --------------------------------------------------------
 
+    def _held_items(self, dev):
+        """The notices held for quiet hours, oldest first.
+
+        Read from memory once this plugin has written them, as real Indigo may
+        not refresh dev.states within the same tick; from the device state
+        otherwise (after a restart). The one-notice form an earlier build of
+        1.16.0 wrote is read too. Raises ValueError on a damaged record.
+        """
+        raw = self.held_mem.get(dev.id)
+        if raw is None:
+            raw = dev.states.get("heldNotice") or ""
+        if not raw:
+            return []
+        data = json.loads(raw)
+        if isinstance(data, dict) and isinstance(data.get("items"), list):
+            items = data["items"]
+        elif isinstance(data, dict) and "event" in data:
+            items = [data]
+        else:
+            raise ValueError("not a held notice")
+        return [dict(i) for i in items if isinstance(i, dict) and i.get("event") in QUIET_HELD_EVENTS]
+
+    def _set_held(self, dev, items):
+        text = json.dumps({"items": items}) if items else ""
+        self.held_mem[dev.id] = text
+        ui = (_join_and([i["event"] for i in items]) + " held for quiet hours") if items else "none"
+        _write_state(dev, "heldNotice", value=text, uiValue=ui)
+
     def _hold_notice(self, dev, view, event_id, now):
-        """Keep a notice until quiet hours end. Only the latest is kept, and it
-        is kept in a device state so a restart does not lose it."""
-        held = {"event": event_id, "heldAt": now,
-                "states": {k: view.states.get(k) for k in HELD_STATE_KEYS}}
+        """Keep a notice until quiet hours end, in a device state so a restart
+        does not lose it. The finished (door-ready) notice is kept beside the
+        latest reminder, so its energy and cost are not lost to a later one."""
+        entry = {"event": event_id, "heldAt": now,
+                 "states": {k: view.states.get(k) for k in HELD_STATE_KEYS}}
         try:
-            text = json.dumps(held)
+            json.dumps(entry)
         except (TypeError, ValueError):
-            held["states"] = {k: str(view.states.get(k)) for k in HELD_STATE_KEYS}
-            text = json.dumps(held)
-        replaced = bool(dev.states.get("heldNotice"))
-        _write_state(dev, "heldNotice", value=text, uiValue=f"{event_id} held for quiet hours")
+            entry["states"] = {k: str(view.states.get(k)) for k in HELD_STATE_KEYS}
+        try:
+            items = self._held_items(dev)
+        except Exception:
+            items = []
+        if event_id == "doorReady":
+            replaced = [i for i in items if i["event"] == "doorReady"]
+            items = [i for i in items if i["event"] != "doorReady"]
+            items.insert(0, entry)
+        else:
+            replaced = [i for i in items if i["event"] != "doorReady"]
+            items = [i for i in items if i["event"] == "doorReady"] + [entry]
+        self._set_held(dev, items)
         log(f"{dev.name}: {event_id} message held until this appliance's quiet hours end"
             + (", in place of the one held before" if replaced else ""))
 
-    def _withdraw_held(self, dev, why):
-        """Drop a held notice that is no longer true or wanted."""
-        if dev.states.get("heldNotice"):
-            _write_state(dev, "heldNotice", value="", uiValue="none")
-            log(f"{dev.name}: the message held for quiet hours is withdrawn, as {why}")
+    def _withdraw_held(self, dev, why, events=None):
+        """Drop held notices that are no longer true or wanted: all of them, or
+        only those whose event is in events."""
+        try:
+            items = self._held_items(dev)
+        except Exception:
+            items = None
+        if items is None:
+            if (self.held_mem.get(dev.id) or dev.states.get("heldNotice")) and events is None:
+                self._set_held(dev, [])
+            return
+        keep = [] if events is None else [i for i in items if i["event"] not in events]
+        if len(keep) == len(items):
+            return
+        self._set_held(dev, keep)
+        gone = _join_and([i["event"] for i in items if i not in keep])
+        log(f"{dev.name}: the {gone} message held for quiet hours is withdrawn, as {why}")
+
+    def _socket_now_off(self, dev):
+        """True when the appliance's socket is already off: the appliance reads
+        off, its meter says it is offline, or its plug's own switch is off."""
+        if dev.states.get("cycleState") == "off":
+            return True
+        src_id = _i(dev.pluginProps.get("sourceDeviceId"), 0)
+        try:
+            src = indigo.devices[src_id] if src_id and src_id in indigo.devices else None
+        except Exception:
+            src = None
+        if src is None:
+            return False
+        if _is_switched_off(src):
+            return True
+        key = (dev.pluginProps.get("sourceOnlineStateKey", "deviceOnline") or "").strip()
+        return bool(key and key in src.states and _online_reading(src.states.get(key)) is False)
 
     def _release_held(self, dev, now):
-        """Send the held notice once quiet hours are over (or switched off)."""
-        raw = dev.states.get("heldNotice") or ""
-        if not raw or _in_quiet(dev, now):
-            return
-        _write_state(dev, "heldNotice", value="", uiValue="none")
+        """Send the held notices once quiet hours are over (or switched off):
+        the finished notice first, then the latest reminder."""
         try:
-            held = json.loads(raw)
-            event_id = held["event"]
-            held_at  = int(held.get("heldAt") or 0)
-            states   = dict(held.get("states") or {})
-            if event_id not in QUIET_HELD_EVENTS:
-                raise ValueError(event_id)
+            items = self._held_items(dev)
         except Exception:
+            self._set_held(dev, [])
             self.logger.warning(f"[{dev.name}] the message held for quiet hours could not be "
                                 f"read, so it is dropped.")
             return
-        if now - held_at > HELD_MAX_SECONDS:
-            log(f"{dev.name}: the {event_id} message held for quiet hours is more than a day "
-                f"old, so it is dropped rather than sent now")
+        if not items or _in_quiet(dev, now):
             return
-        title, body = self._word(_StatesView(dev, states), event_id, held=True)
-        self._send_pushover(dev, title, body)
-        self._send_email(dev, title, body)
-        log(f"{dev.name}: quiet hours are over, so the held {event_id} message was sent")
+        self._set_held(dev, [])
+        items.sort(key=lambda i: 0 if i["event"] == "doorReady" else 1)
+        for held in items:
+            event_id = held["event"]
+            held_at  = _i(held.get("heldAt"), 0)
+            if now - held_at > HELD_MAX_SECONDS:
+                log(f"{dev.name}: the {event_id} message held for quiet hours is more than a "
+                    f"day old, so it is dropped rather than sent now")
+                continue
+            if event_id == "socketReminder" and self._socket_now_off(dev):
+                log(f"{dev.name}: the socket-off reminder held for quiet hours is not sent, "
+                    f"as the socket is already off")
+                continue
+            title, body = self._word(_StatesView(dev, dict(held.get("states") or {})),
+                                     event_id, held=True)
+            self._send_pushover(dev, title, body)
+            self._send_email(dev, title, body)
+            log(f"{dev.name}: quiet hours are over, so the held {event_id} message was sent")
 
     # --------------------------------------------------------
     # Fridge and freezer health (1.15.0)
@@ -2431,13 +2506,19 @@ class Plugin(indigo.PluginBase):
                 f"{ui} to go, finishing at about {_say_time(finish)}.")
         figures = {"programmeName": prog["name"], "minutesRemaining": left,
                    "expectedFinishAt": finish}
-        if not tr.get("recognised"):
+        recognised_now = not tr.get("recognised")
+        nearly_now     = not tr.get("nearly") and left <= _nearly_minutes(dev)
+        if recognised_now:
             tr["recognised"] = True
             self._fire_event(dev, "programmeRecognised")
-            self._notify(dev, "programmeRecognised", fire=False, figures=figures)
-        if not tr.get("nearly") and left <= _nearly_minutes(dev):
+        if nearly_now:
             tr["nearly"] = True
             self._fire_event(dev, "nearlyFinished")
+        # Both in one tick (a programme first recognised near its end): one
+        # message, the almost-done one, which names the programme and the time.
+        if recognised_now and not (nearly_now and self._wants_notice(dev, "almostDone")):
+            self._notify(dev, "programmeRecognised", fire=False, figures=figures)
+        if nearly_now:
             self._notify(dev, "almostDone", fire=False, figures=figures)
 
     def _learn_cycle(self, dev, started_at, minutes, duration_known, kwh):
@@ -2549,7 +2630,7 @@ class Plugin(indigo.PluginBase):
         _write_state(dev, "loadEmptied", True)
         _write_state(dev, "loadEmptiedAt", now)
         log(f"{dev.name}: {how}, so it has been emptied")
-        self._withdraw_held(dev, "it has been emptied")
+        self._withdraw_held(dev, "it has been emptied", events=("doorReady", "unloadReminder"))
         self._notify(dev, "loadEmptied")
 
     def _mark_emptied_by_hand(self, dev):
@@ -2563,7 +2644,8 @@ class Plugin(indigo.PluginBase):
         now   = int(time.time())
         if state == "doorWait":
             if _as_bool(dev.states.get("loadEmptied"), False):
-                self._withdraw_held(dev, "it has been marked as emptied")
+                self._withdraw_held(dev, "it has been marked as emptied",
+                                    events=("doorReady", "unloadReminder"))
                 return f"{dev.name}: already marked as emptied, so nothing changed"
             self._mark_emptied(dev, now, how="marked as emptied by hand")
             return f"{dev.name}: marked as emptied, so no more reminders to empty it"
@@ -2572,7 +2654,8 @@ class Plugin(indigo.PluginBase):
                                              "fault": 0})["opened_finishing"] = True
             return (f"{dev.name}: marked as emptied; it counts once the cycle has "
                     f"really ended")
-        self._withdraw_held(dev, "it has been marked as emptied")
+        self._withdraw_held(dev, "it has been marked as emptied",
+                            events=("doorReady", "unloadReminder"))
         return (f"{dev.name}: Mark as Emptied did nothing, as no finished cycle is "
                 f"waiting to be emptied (it is '{state}')")
 
@@ -2684,8 +2767,11 @@ class Plugin(indigo.PluginBase):
         def fault(key, message, ui_message):
             self._set_source_fault(dev, key, message, ui_message)
             # A meter fault must not silence the overrun watchdog: a cycle
-            # stuck open behind a fault is just as stuck.
+            # stuck open behind a fault is just as stuck. The plugin is still
+            # watching, so the tick time is kept too, or a restart would take
+            # the fault as an outage and drop the cycle's length.
             if state in ("running", "finishing"):
+                self._cycle_progress(dev, now)
                 self._check_cycle_overrun(dev, now, max_cycle_s)
 
         if src_id == 0 or src_id not in indigo.devices:
@@ -2796,6 +2882,8 @@ class Plugin(indigo.PluginBase):
         # needed first, so a blip during a pause cannot split one wash in two.
         # --------------------------------------------------------
         if not src_online:
+            if state in ("running", "finishing"):
+                self._cycle_progress(dev, now)     # still watching: keep the tick time
             rt["offline"] = rt.get("offline", 0) + 1
             if not rt.get("offline_since"):
                 rt["offline_since"] = now
@@ -3068,14 +3156,21 @@ class Plugin(indigo.PluginBase):
         rt["kwh_last"] = reading
 
     def _roll_month(self, dev, now):
-        """Start the month's totals afresh when a new local month begins."""
+        """Start the month's totals afresh when a new local month begins.
+
+        Only ever forwards: a cycle that finished last month and is recorded
+        after the new month began must not put the totals back a month.
+        Returns the month the totals are now for.
+        """
         month = datetime.fromtimestamp(now).strftime("%Y-%m")
-        if dev.states.get("totalsMonth") == month:
-            return
+        kept  = str(dev.states.get("totalsMonth") or "")
+        if kept == month or (kept and kept > month):
+            return kept
         _write_state(dev, "totalsMonth", value=month)
         _write_state(dev, "monthCycleCount", value=0)
         _write_state(dev, "monthEnergyKwh", value=0.0, uiValue="0 kWh")
         _write_state(dev, "monthCostGbp", value=0.0, uiValue="£0.00")
+        return month
 
     # --------------------------------------------------------
     # Transitions
@@ -3101,6 +3196,11 @@ class Plugin(indigo.PluginBase):
         started = _i(dev.states.get("cycleStartedAt"), 0)
         if not started:
             return                       # unknown start — nothing to measure
+        # A joined cycle (1.16.0) is measured from its last start, so the time
+        # it stood finished between the parts is not taken as running.
+        joined = _load_json_state(dev, "rejoinedFrom")
+        if joined and _i(joined.get("joinedAt"), 0) > started:
+            started = _i(joined.get("joinedAt"), 0)
         elapsed = now - started
         if elapsed < max_cycle_s:
             return
@@ -3192,9 +3292,10 @@ class Plugin(indigo.PluginBase):
         _write_state(dev, "overrunNotified", value=False)
         if rejoin is None:
             self._learning_guard(dev, "trace start", self._trace_start, dev, now, watts)
-        if _tracks_emptying(dev):
-            _write_state(dev, "loadEmptied", value=False)
-            _write_state(dev, "unloadReminderCount", value=0)
+        # Every new load starts un-emptied, whatever the settings: a Mark as
+        # Emptied on an appliance with no door sensor or reminders must not
+        # stay set and refuse every later join.
+        self._new_load(dev)
         self.door_rt.setdefault(dev.id, {"prev": None, "opened_finishing": False,
                                          "fault": 0})["opened_finishing"] = False
         if rejoin is not None:
@@ -3437,9 +3538,7 @@ class Plugin(indigo.PluginBase):
         if dr is not None:
             opened_early = bool(dr.get("opened_finishing")) and not interrupted
             dr["opened_finishing"] = False
-        if _tracks_emptying(dev) or opened_early:
-            _write_state(dev, "loadEmptied", value=False)
-            _write_state(dev, "unloadReminderCount", value=0)
+        self._new_load(dev)
         # Rejoin (1.16.0): keep what this cycle came to, in case it starts
         # again within the window and is joined back.
         if _i(dev.pluginProps.get("rejoinMinutes") or 0, 0) > 0 and not interrupted:
@@ -3471,6 +3570,18 @@ class Plugin(indigo.PluginBase):
             log(f"{dev.name}: that cycle was cut short, so it is recorded as interrupted")
         return {"cycleFinishedAt": finished_at, "lastCycleMinutes": minutes,
                 "lastCycleEnergyKwh": round(kwh_used, 3) if kwh_known else 0.0}
+
+    def _new_load(self, dev):
+        """A new load starts un-emptied, whatever the settings (1.16.0).
+
+        Written for an appliance that tracks emptying, or when a Mark as
+        Emptied left it set; otherwise left alone, so an appliance that never
+        used these states does not gain them.
+        """
+        if (_tracks_emptying(dev) or _as_bool(dev.states.get("loadEmptied"), False)
+                or _i(dev.states.get("unloadReminderCount"), 0)):
+            _write_state(dev, "loadEmptied", value=False)
+            _write_state(dev, "unloadReminderCount", value=0)
 
     def _rejoin_record(self, dev, now, rejoin_s):
         """The finished cycle's record when a start now should be joined back to
@@ -3531,11 +3642,18 @@ class Plugin(indigo.PluginBase):
         kwh and cost_gbp are None when they were not measured, so an unmeasured
         cycle is counted without inventing a figure for it.
         """
-        self._roll_month(dev, int(finished_at) if finished_at else int(time.time()))
+        when  = int(finished_at) if finished_at else int(time.time())
+        month = self._roll_month(dev, when)
+        # A cycle from a month already closed counts in the total, but not in
+        # the new month's figures.
+        this_month = datetime.fromtimestamp(when).strftime("%Y-%m") == month
         if count:
             _write_state(dev, "cycleCount", value=_i(dev.states.get("cycleCount"), 0) + 1)
-            _write_state(dev, "monthCycleCount",
-                         value=_i(dev.states.get("monthCycleCount"), 0) + 1)
+            if this_month:
+                _write_state(dev, "monthCycleCount",
+                             value=_i(dev.states.get("monthCycleCount"), 0) + 1)
+        if not this_month:
+            return
         if kwh is not None and kwh > 0:
             total = round(_f(dev.states.get("monthEnergyKwh"), 0.0) + kwh, 3)
             _write_state(dev, "monthEnergyKwh", value=total, uiValue=f"{total:.2f} kWh")
@@ -3565,6 +3683,7 @@ class Plugin(indigo.PluginBase):
         _write_state(dev, "doorNotified",   value=False)
         _write_state(dev, "socketNotified", value=False)
         _write_state(dev, "overrunNotified", value=False)
+        self._withdraw_held(dev, "the socket has been switched off", events=("socketReminder",))
         log(f"{dev.name}: source device offline — appliance powered off (no socket reminder)")
 
     # --------------------------------------------------------
@@ -3699,7 +3818,8 @@ class Plugin(indigo.PluginBase):
             text = f"The {name} is idle."
             if dev.states.get("lastCycleResult") == "interrupted":
                 text += " Its last cycle was cut short."
-        if dev.states.get("heldNotice"):
+        held = self.held_mem.get(dev.id)
+        if held if held is not None else dev.states.get("heldNotice"):
             text += " A message is waiting for its quiet hours to end."
         fault = str(getattr(dev, "errorState", "") or "")
         if fault:
