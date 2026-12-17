@@ -181,10 +181,14 @@ def test_the_tail_after_the_cycle_ended_is_dropped():
 
 
 def test_programme_cap():
+    # A full store of named programmes takes no more (a full store of one-offs
+    # makes room instead: see test_review_batch_a).
     store = prog_mod.new_store()
     for n in range(prog_mod.MAX_PROGRAMMES):
         length = round(30 * 1.4 ** n)          # each longer than the last by more than the tolerance
         prog_mod.learn(store, [500] * length, length)
+    for p in store["programmes"]:
+        p["name"] = f"Named {p['id']}"
     assert len(store["programmes"]) == prog_mod.MAX_PROGRAMMES
     prog, created, _b = prog_mod.learn(store, [5000] * 30, 30)
     assert prog is None and created is False
@@ -263,7 +267,9 @@ def test_the_third_cycle_is_recognised_with_time_remaining(
     assert learner.states["programmeName"] == "Programme 1"
     assert 38 <= learner.states["minutesRemaining"] <= 46
     assert learner.states["minutesRemaining.ui"].startswith("about ")
-    assert learner.states["expectedFinishAt"] == clock.now + learner.states["minutesRemaining"] * 60
+    prog = store_of(plugin, learner)["programmes"][0]
+    assert learner.states["expectedFinishAt"] == (learner.states["cycleStartedAt"]
+                                                  + round(prog["minutes"] * 60))
     assert 25 <= learner.states["progressPercent"] <= 35
     assert 0 < learner.states["programmeConfidence"] <= 100
     # and it is forgotten when the cycle ends

@@ -504,11 +504,23 @@
             <Field id="label_sourceStaleMinutes_info" type="label">
                 <Label>Time when the meter has said nothing for this long is not counted, so a meter that has stopped reporting is never taken for a fridge that has stopped. 0 turns the check off.</Label>
             </Field>
+            <Field id="sourceOnlineStateKey" type="textfield" defaultValue="deviceOnline">
+                <Label>Meter online state:</Label>
+            </Field>
+            <Field id="label_sourceOnlineStateKey_info" type="label">
+                <Label>The meter's state that says whether it is reachable (ShellyDirect calls it deviceOnline). When it reads false the meter counts as offline. A state the meter does not have is ignored. Clear the field to switch the check off.</Label>
+            </Field>
 
             <Field id="separator2" type="separator"/>
 
             <Field id="pushoverHeader" type="label" fontColor="darkgray">
                 <Label>Messages (Pushover, and email when addresses are set below)</Label>
+            </Field>
+            <Field id="pushoverEnabled" type="checkbox" defaultValue="true">
+                <Label>Send by Pushover:</Label>
+            </Field>
+            <Field id="label_pushoverEnabled_info" type="label">
+                <Label>Untick for email only. The ticks below then choose what is emailed, and the Indigo events still fire.</Label>
             </Field>
             <Field id="notifyProblems" type="checkbox" defaultValue="true">
                 <Label>Tell me about a problem:</Label>

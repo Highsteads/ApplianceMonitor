@@ -118,7 +118,7 @@ class TestSixWeeks:
     def test_no_false_alarm_in_six_weeks(self):
         rows = FRIDGE_SIX_WEEKS
         h = cooling.History()
-        i, cur, last_read, t, prev = 0, None, None, 0, None
+        i, cur, last_read, t = 0, None, None, 0
         seen = []
         while t <= rows[-1][0]:
             while i < len(rows) and rows[i][0] <= t:
@@ -130,9 +130,9 @@ class TestSixWeeks:
                 h.observe(now, cur, RUN_W)
             if t % 600 == 0:
                 base = cooling.baseline(h, now)
-                health, _ = cooling.verdict(h, now, base, meter_ok=ok, prev=prev)
-                if health != "meterFault":
-                    prev = health
+                health, _ = cooling.verdict(h, now, base, meter_ok=ok, prev=h.last_health,
+                                            power_loss=True)
+                h.note_health(now, health, base)
                 if not seen or seen[-1][1] != health:
                     seen.append((t, health))
             t += 20
@@ -143,6 +143,7 @@ class TestSixWeeks:
         assert base["days"] == 14
         assert 0.28 < base["fraction"] < 0.32
         assert 35 * 60 < base["longestSeconds"] < 45 * 60
+        assert not h.bad_days and cooling.runs_judged(h, self.T0 + rows[-1][0], base)
         # The longest run in six weeks was 48 minutes; the limit is well above.
         assert cooling.limits(base)[0] > 75 * 60
 
@@ -218,11 +219,28 @@ class TestHistory:
         # Unwatched time after the last reading is not counted as running.
         assert h.window(0, 3600, 3600)["on"] == 600
 
-    def test_the_clock_going_back_is_ignored(self):
+    def test_a_small_step_back_of_the_clock_is_ignored(self):
         h = cooling.History()
         h.observe(5000, 0.5, RUN_W)
-        assert h.observe(4000, 70.0, RUN_W) is None
+        assert h.observe(4900, 70.0, RUN_W) is None
         assert h.open is None and h.watched == [[5000, 5000]]
+        assert h.clock_back == 0
+
+    def test_the_clock_going_back_drops_the_future_and_watching_carries_on(self):
+        # Review 17-12-2026: every reading used to be dropped until time
+        # caught up with the last one recorded, with nothing said.
+        h = cooling.History()
+        t = 0
+        while t <= 10000:
+            h.observe(t, 70.0 if 3000 <= t < 4000 or t >= 9000 else 0.5, RUN_W)
+            t += 20
+        assert h.open == 9000
+        h.observe(5000, 0.5, RUN_W)          # the clock went back 5000 s
+        assert h.clock_back == pytest.approx(5000)
+        assert h.open is None
+        assert h.runs == [[3000, 4000, 0]]
+        assert h.last_watched() == 5000
+        assert h.observe(5020, 70.0, RUN_W) == ("started", 5020)
 
     def test_round_trip_and_damage(self):
         h = cooling.History()
@@ -264,7 +282,7 @@ class TestBaseline:
         first = date(2026, 11, 2)
         end = build_days(h, first, 4)
         base = cooling.baseline(h, end + 3600)
-        assert base == {"days": 4}
+        assert base["days"] == 4 and base["yesterday"] == "counted"
         assert not cooling.learned(base)
         end = build_day(h, first + timedelta(days=4))
         base = cooling.baseline(h, end + 3600)
@@ -351,7 +369,7 @@ class TestVerdict:
     def test_long_run_while_learning_waits_two_hours(self):
         h = cooling.History()
         t = 0
-        while t < 2400:
+        while t < 2400:          # seen resting first, so the run's start is known
             h.observe(t, 0.5, RUN_W)
             t += 20
         start = t
@@ -367,11 +385,16 @@ class TestVerdict:
     def test_first_run_after_watching_starts_may_pull_down_for_three_hours(self):
         h = cooling.History()
         t = 0
-        while t < 3 * 3600 - 60:
+        while t < 2400:                        # one ordinary run, then the plug is off
+            h.observe(t, 70.0 if 600 <= t < 1800 else 0.5, RUN_W)
+            t += 20
+        t += 3600
+        start = t
+        while t < start + 3 * 3600 - 60:
             h.observe(t, 70.0, RUN_W)          # warm fridge, just switched on
             t += 20
         assert cooling.verdict(h, t, {"days": 0})[0] == "learning"
-        while t < 3 * 3600 + 60:
+        while t < start + 3 * 3600 + 60:
             h.observe(t, 70.0, RUN_W)
             t += 20
         assert cooling.verdict(h, t, {"days": 0})[0] == "runningLong"
@@ -428,8 +451,12 @@ class TestVerdict:
         health, facts = cooling.verdict(h, t, base, prev="notRunning")
         assert health == "notRunning" and facts["quietFor"] > quiet_s
         assert "at least" in cooling.describe("fridge", health, facts)
-        h.observe(t + 20, 70.0, RUN_W)
-        assert cooling.verdict(h, t + 20, base, prev="notRunning")[0] == "ok"
+        # It has to run for a minute before it counts as running again.
+        for step in (20, 40):
+            h.observe(t + step, 70.0, RUN_W)
+            assert cooling.verdict(h, t + step, base, prev="notRunning")[0] == "notRunning"
+        h.observe(t + 80, 70.0, RUN_W)
+        assert cooling.verdict(h, t + 80, base, prev="notRunning")[0] == "ok"
 
     def test_a_silent_meter_past_the_quiet_limit_is_a_problem(self):
         h, end = learned_history()
@@ -441,7 +468,7 @@ class TestVerdict:
         assert facts["silentLong"]
         title, body = cooling.message("fridge", health, "", facts)
         assert title == "The fridge may have lost power"
-        assert "longer than the fridge ever rests" in body
+        assert "far longer than the fridge usually rests" in body
 
     def test_after_a_gap_the_quiet_clock_starts_from_watching_again(self):
         h = cooling.History()
@@ -576,7 +603,7 @@ class TestWords:
 
     def test_stopped_and_running_again_titles(self):
         facts = self._facts("ok")
-        assert cooling.message("fridge", "ok", "runningLong", facts)[0] == "The fridge has stopped running"
+        assert cooling.message("fridge", "ok", "runningLong", facts)[0] == "The fridge's long run has ended"
         assert cooling.message("fridge", "ok", "notRunning", facts)[0] == "The fridge is running again"
 
     def test_singular_run(self):
@@ -695,7 +722,7 @@ class TestDevice:
         assert len(sent(indigo_mod)) == 1
         run_for(plugin, clock, fridge, plug, 60, 0.4)
         assert len(sent(indigo_mod)) == 2
-        assert sent(indigo_mod)[1][1]["msgTitle"] == "The fridge-freezer has stopped running"
+        assert sent(indigo_mod)[1][1]["msgTitle"] == "The fridge-freezer's long run has ended"
         assert indigo_mod.trigger.executed == [problem, back]
 
     def test_plug_switched_off(self, plugin, clock, fridge, indigo_mod):
@@ -841,7 +868,7 @@ class TestDevice:
         assert [m[1]["msgTitle"] for m in sent(indigo_mod)] == [
             "The fridge-freezer has not run for 3 hours"]
         assert indigo_mod.trigger.executed == []
-        run_for(again, clock, fridge, plug, 60, 80.0)
+        run_for(again, clock, fridge, plug, 100, 80.0)
         assert sent(indigo_mod)[-1][1]["msgTitle"] == "The fridge-freezer is running again"
 
     def test_a_passing_meter_fault_does_not_repeat_the_alarm(self, plugin, clock,
@@ -858,7 +885,7 @@ class TestDevice:
         assert fridge.states["health"] == "runningLong"
         assert len(sent(indigo_mod)) == 1
         run_for(plugin, clock, fridge, plug, 60, 0.4)
-        assert sent(indigo_mod)[-1][1]["msgTitle"] == "The fridge-freezer has stopped running"
+        assert sent(indigo_mod)[-1][1]["msgTitle"] == "The fridge-freezer's long run has ended"
 
     def test_a_long_silence_is_told_even_with_meter_messages_off(self, plugin, clock,
                                                                  fridge, indigo_mod):
