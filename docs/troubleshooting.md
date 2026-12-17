@@ -77,7 +77,7 @@ There was no cost to show.
 
 - Check the matching **Notify on** box is ticked for the appliance.
 - If the Event Log says the Pushover plugin is not enabled, enable it.
-- Run **Send Test Notification**. The Event Log says how many people it reached. If it reached them but your phone showed nothing, check **Pushover priority** is not **No notification**, and have a look in the Pushover app.
+- Run **Send Test Notification**. The Event Log says how many recipients it handed the message to. If it handed it over but your phone showed nothing, check the Pushover plugin's own log lines for a refused key, then check **Pushover priority** is not **No notification**, and have a look in the Pushover app.
 
 ## No email arrives
 

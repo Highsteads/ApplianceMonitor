@@ -42,6 +42,10 @@ The actions work on one appliance. Add them to an action group, a schedule or a 
 
 Puts the appliance back to **idle** and forgets the cycle under way, without recording it and without sending anything. Use it to clear a cycle stuck at **running**. If the appliance is showing a meter fault in red, the red stays until the meter reads properly again. The Event Log says what state the appliance was in and, if a cycle was under way, how long it had been running.
 
+### Finish Cycle Now
+
+Ends the cycle under way now and records it, as if the power had dropped: its length, peak and energy are kept, and the door-ready alert and socket reminder follow as usual. If the appliance was already **finishing**, the cycle ends when the power dropped. Use it for a cycle the plugin cannot end by itself, such as one whose meter is stuck above the run threshold, or went offline part-way through. It does nothing when no cycle is running.
+
 ### Name Programme
 
 Gives a programme the appliance has learned a name you will recognise, such as *Cottons 40*. Choose the programme from the list, which shows what it has learned so far, and type the name. Two programmes cannot share a name. Needs **Learn programmes and show time left** ticked.
@@ -52,4 +56,4 @@ Removes one learned programme, or all of them, so the appliance learns afresh. C
 
 ### Send Test Notification
 
-Sends a test message by Pushover, and by email if the appliance has email switched on, using the appliance's own recipients and settings. The Event Log says how many people each channel reached. It works on a fridge or freezer too. The appliance's state is not touched. The [Notifications](notifications.md) page has more on the alerts.
+Sends a test message by Pushover, and by email if the appliance has email switched on, using the appliance's own recipients and settings. The Event Log says how many recipients it handed the message to on each channel. Handed over is not the same as arrived: a wrong Pushover key or an email server that refuses the message is not reported back, so check your phone and inbox, and the Pushover and Email+ lines in the log. It works on a fridge or freezer too. The appliance's state is not touched. The [Notifications](notifications.md) page has more on the alerts.

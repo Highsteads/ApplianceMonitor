@@ -138,6 +138,8 @@ def test_new_cycle_during_doorwait_jumps_straight_to_running(plugin, appliance, 
     clock.advance(20)
     tick(plugin, appliance, meter, 0.0)
     assert appliance.states["cycleState"] == "doorWait"
+    # Two readings in a row, as from idle (deep review 17-12-2026).
+    assert tick(plugin, appliance, meter, 2000.0) == "doorWait"
     assert tick(plugin, appliance, meter, 2000.0) == "running"
 
 
@@ -166,6 +168,12 @@ def test_cycle_started_fires_once_across_a_running_finishing_bounce(
 def test_offline_source_drops_to_off_in_non_running_states(
         plugin, appliance, meter, clock, state):
     appliance.states["cycleState"] = state
+    import plugin as plugin_mod
+    # idle goes at once; finishing and doorWait wait for a few offline
+    # readings in a row, so a blip in a pause cannot split a wash.
+    ticks = 1 if state == "idle" else plugin_mod.OFFLINE_CONFIRM_TICKS
+    for _ in range(ticks - 1):
+        assert tick(plugin, appliance, meter, 0.0, online=False) == state
     assert tick(plugin, appliance, meter, 0.0, online=False) == "off"
 
 

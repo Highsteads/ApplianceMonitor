@@ -314,6 +314,7 @@ import programmes
 import cooling
 import json
 import threading
+import traceback
 
 
 # ============================================================
@@ -361,6 +362,29 @@ COOLING_TYPE           = "coolingMonitor"
 COOLING_SAVE_SECONDS   = 300          # history saved at most every five minutes
 COOLING_POWER_KEYS     = ("powerWatts", "power", "curEnergyLevel")   # tried in turn when blank
 COOLING_DEFAULT_STALE  = 60           # minutes the meter may say nothing
+# The error texts this plugin sets on a device for a power-meter fault. A device
+# restarted while one of these still shows (a fix in its settings restarts it,
+# and the restart forgets the latch) has it cleared by its first good reading.
+SOURCE_FAULT_TEXTS     = frozenset(("no source device", "no power state", "meter silent",
+                                    "meter offline", "unreadable power", "meter disabled"))
+# Offline readings in a row before a finishing or doorWait appliance is taken as
+# switched off at the wall, so a Wi-Fi blip in a pause does not split a wash.
+OFFLINE_CONFIRM_TICKS  = 3
+# A meter offline this long while a cycle is running is warned about once.
+OFFLINE_RUNNING_WARN_SECONDS = 7200
+# While a cycle is in progress the tick time is kept on the device at most this
+# often. A restart that finds a gap longer than OUTAGE_SECONDS since then knows
+# the plugin missed part of the cycle, so its length cannot be known.
+LAST_TICK_SAVE_SECONDS = 120
+OUTAGE_SECONDS         = 900
+# A socket reminder due longer ago than this (the plugin was not running) is
+# not sent: it would arrive about a cycle long over.
+LATE_ALERT_SECONDS     = 3600
+# A kWh counter reading this much below its last reading has been reset.
+KWH_FALL_TOLERANCE     = 0.001
+# A tick that keeps failing the same way logs its traceback at most this often.
+TICK_ERROR_REPEAT_SECONDS = 3600
+APPLIANCE_TYPE         = "applianceMonitor"
 
 
 # ============================================================
@@ -389,10 +413,59 @@ def log(message, level="INFO"):
 
 
 def _f(value, default):
+    """A float, or default for a blank, unreadable or non-finite value.
+
+    NaN and infinity count as unreadable: a NaN watts reading fails both
+    threshold comparisons and would hold a cycle in running for ever.
+    """
     try:
-        return float(value)
-    except (TypeError, ValueError):
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
         return default
+    return number if math.isfinite(number) else default
+
+
+_ONLINE_WORDS  = ("true", "yes", "on", "online", "available", "connected", "up",
+                  "reachable", "ok")
+_OFFLINE_WORDS = ("false", "no", "off", "offline", "unavailable", "disconnected", "down",
+                  "unreachable")
+
+
+def _online_reading(value):
+    """True (online), False (offline) or None (a word that says neither).
+
+    A blank or absent value is True, "no opinion", as before. A word that is
+    neither is None, so the caller can say so rather than reading it as
+    offline, which is what a bare true/false test did with "online".
+    """
+    if isinstance(value, bool):
+        return value
+    if value is None or value == "":
+        return True
+    if isinstance(value, (int, float)):
+        return bool(value)
+    word = str(value).strip().lower()
+    if word in _ONLINE_WORDS:
+        return True
+    if word in _OFFLINE_WORDS:
+        return False
+    try:
+        return bool(float(word))
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _is_switched_off(src):
+    """True when the meter is a switch (relay or dimmer) whose relay is off.
+
+    Only a switch's on/off means the power is cut; a sensor's onOffState can
+    mean something else, so anything else is never taken as off.
+    """
+    relay_types = tuple(t for t in (getattr(indigo, "RelayDevice", None),
+                                    getattr(indigo, "DimmerDevice", None)) if t)
+    if not relay_types or not isinstance(src, relay_types) or "onOffState" not in src.states:
+        return False
+    return _as_bool(src.states.get("onOffState"), True) is False
 
 
 def _i(value, default):
@@ -589,6 +662,25 @@ def _say_time(epoch):
     return f"{hour}:{when.minute:02d}{suffix}"
 
 
+def _say_when(epoch, now=None):
+    """A clock time with the day when it was not today: "4pm", "4pm yesterday",
+    "4pm on 15 December". None when the figure is not a time."""
+    said = _say_time(epoch)
+    if said is None:
+        return None
+    try:
+        when  = datetime.fromtimestamp(int(epoch)).date()
+        today = datetime.fromtimestamp(time.time() if now is None else now).date()
+    except (TypeError, ValueError, OverflowError, OSError):
+        return said
+    days = (today - when).days
+    if days <= 0:
+        return said
+    if days == 1:
+        return f"{said} yesterday"
+    return f"{said} on {when.day} {when.strftime('%B')}"
+
+
 def _has_door_lock(dev):
     """True when the appliance has a door-ready delay above nought.
 
@@ -733,7 +825,9 @@ def _build_message(dev, event_id):
             said_cost = _say_money(cost) if (cost > 0 or basis == "house") else None
             if said_cost and basis == "house":
                 if cost <= 0:
-                    body += ", all of it from solar, so it cost nothing"
+                    # Only known: the house's cost total did not rise. That can
+                    # be solar, or a free hour on the tariff, so name no cause.
+                    body += ", and it cost nothing"
                 else:
                     body += (f", which cost {said_cost} at what the house's energy "
                              f"cost during the cycle ({_say_pence(rate_p)} a kWh)")
@@ -747,7 +841,7 @@ def _build_message(dev, event_id):
         return f"{label} finished", body
     if event_id == "socketReminder":
         finished_at = _i(dev.states.get("cycleFinishedAt"), 0)
-        said_time   = _say_time(finished_at) if finished_at > 0 else None
+        said_time   = _say_when(finished_at) if finished_at > 0 else None
         if said_time:
             body = (f"The {name} finished at {said_time} and has not "
                     f"started another cycle.")
@@ -757,12 +851,24 @@ def _build_message(dev, event_id):
                 body + " Please switch its wall socket off.")
     if event_id == "unloadReminder":
         finished_at = _i(dev.states.get("cycleFinishedAt"), 0)
-        said_time   = _say_time(finished_at) if finished_at > 0 else None
+        said_time   = _say_when(finished_at) if finished_at > 0 else None
         if said_time:
             body = f"The {name} finished at {said_time} and has not been emptied yet."
         else:
             body = f"The {name} has not been emptied yet."
         return f"Empty the {name}", body
+    if event_id == "cycleOverrun":
+        started = _i(dev.states.get("cycleStartedAt"), 0)
+        limit   = _i(dev.pluginProps.get("maxCycleMinutes"), 0)
+        ran     = (int(time.time()) - started) // 60 if started > 0 else 0
+        body = f"The {name} has been running"
+        if ran > 0:
+            body += f" for {_say_minutes(ran)}"
+        if limit > 0:
+            body += f", longer than the {_say_minutes(limit)} set for it"
+        body += (". Its meter may be stuck, so the cycle will not end by itself. Use "
+                 "the Finish Cycle Now or Reset Appliance to Idle action to clear it.")
+        return f"{label} still running", body
     return None
 
 
@@ -785,6 +891,9 @@ def _plain_message(dev, event_id):
                 f"Please switch its wall socket off.")
     if event_id == "unloadReminder":
         return f"Empty the {name}", f"The {name} has not been emptied yet."
+    if event_id == "cycleOverrun":
+        return (f"{label} still running",
+                f"The {name} has been running longer than the limit set for it.")
     return f"{label} finished", f"The {name} has finished."
 
 
@@ -818,6 +927,11 @@ class Plugin(indigo.PluginBase):
         self.cool_file_read  = False
         self.cool_saved      = 0.0  # when the history file was last written
         self.cool_lock       = threading.Lock()   # cool_hist is changed from Indigo's threads too
+        # One appliance tick and the cycle actions (Reset, Finish, programme
+        # actions) never interleave, so an action cannot be overwritten by a
+        # tick that read the old state just before it.
+        self.cycle_lock      = threading.RLock()
+        self.tick_errors     = {}   # {key: {"text": last error line, "logged": epoch}}
         self.timestamp_enabled = _as_bool(pluginPrefs.get("timestampEnabled"), True)
 
         if install_timestamp_filter:
@@ -901,11 +1015,38 @@ class Plugin(indigo.PluginBase):
         else:
             peak_so_far = _f(dev.states.get("cyclePeakWatts"), 0.0)
             stored_base = _f(dev.states.get("cycleKwhStart"), -1.0)
+        # The baseline belongs to the meter and counter it was read from. One
+        # read from another meter (the setting changed mid-cycle) would be
+        # subtracted from the new meter's counter. A blank record (a cycle
+        # started before this was kept) is trusted, as before.
+        base_src = str(dev.states.get("cycleKwhSource") or "")
+        now_src  = (f"{_i(dev.pluginProps.get('sourceDeviceId'), 0)}:"
+                    f"{(dev.pluginProps.get('sourceEnergyStateKey') or '').strip()}")
+        if stored_base >= 0 and base_src and base_src != now_src:
+            log(f"{dev.name}: the power meter or its energy state changed part-way through "
+                f"this cycle, so its energy cannot be measured and will not be recorded",
+                level="WARNING")
+            stored_base = -1.0
+            _write_state(dev, "cycleKwhStart", value=-1.0, uiValue="n/a")
+            _write_state(dev, "cycleKwhSource", value="")
         self.runtime[dev.id] = {
             "peak":      peak_so_far,
             "kwh_start": stored_base if stored_base >= 0 else None,
             "above":     0,
+            "kwh_reset": _as_bool(dev.states.get("cycleKwhReset"), False),
         }
+        # A long stop part-way through a running cycle (the plugin or server was
+        # down) means the cycle's end, and so its length, cannot be known: the
+        # outage would count as cycle time. Mark the start unknown. A device
+        # that never kept the tick time (lastTickAt 0) is left as before.
+        last_tick = _i(dev.states.get("lastTickAt"), 0)
+        gap       = int(time.time()) - last_tick if last_tick > 0 else 0
+        if (dev.states.get("cycleState") == "running" and gap > OUTAGE_SECONDS
+                and _i(dev.states.get("cycleStartedAt"), 0) > 0):
+            _write_state(dev, "cycleStartedAt", value=0)
+            log(f"{dev.name}: the plugin was not watching for {_say_minutes(gap // 60)} "
+                f"part-way through a cycle, so the cycle's length cannot be known and "
+                f"will not be reported")
         if dev.states.get("cycleState") == "running":
             self.logger.info(
                 f"  {dev.name}: resuming a cycle already in progress "
@@ -950,6 +1091,7 @@ class Plugin(indigo.PluginBase):
         self.door_rt.pop(dev.id, None)
         self.prog_last_name.pop(dev.id, None)
         self.source_faults.pop(dev.id, None)
+        self.tick_errors.pop(dev.id, None)
         self.logger.info(f"Stopped watching: {dev.name}")
 
     @staticmethod
@@ -981,6 +1123,8 @@ class Plugin(indigo.PluginBase):
             keys = sorted(str(k) for k in src.states.keys() if not str(k).endswith(".ui"))
             offer = ", ".join(keys[:12]) or "(none)"
             power_key = (valuesDict.get("sourceStateKey") or "").strip()
+            # Saved stripped: the tick looks the names up exactly as stored.
+            valuesDict["sourceStateKey"] = power_key
             if not power_key:
                 errors["sourceStateKey"] = "Name the state on the meter that reports watts."
             elif power_key not in src.states:
@@ -988,6 +1132,7 @@ class Plugin(indigo.PluginBase):
                     f"'{src.name}' has no state called '{power_key}'. Available: {offer}"
                 )
             energy_key = (valuesDict.get("sourceEnergyStateKey") or "").strip()
+            valuesDict["sourceEnergyStateKey"] = energy_key
             if energy_key and energy_key not in src.states:
                 errors["sourceEnergyStateKey"] = (
                     f"'{src.name}' has no state called '{energy_key}'. Leave it blank if the "
@@ -996,6 +1141,18 @@ class Plugin(indigo.PluginBase):
         rate_var = (valuesDict.get("rateVariableName") or "").strip()
         if rate_var and rate_var not in indigo.variables:
             errors["rateVariableName"] = "No Indigo variable with that name."
+        # The two house energy totals work only as a pair, and a typo in either
+        # used to price every cycle at the import rate with no word as to why.
+        house_kwh  = (valuesDict.get("houseKwhVariableName") or "").strip()
+        house_cost = (valuesDict.get("houseCostVariableName") or "").strip()
+        if house_kwh and house_kwh not in indigo.variables:
+            errors["houseKwhVariableName"] = "No Indigo variable with that name."
+        if house_cost and house_cost not in indigo.variables:
+            errors["houseCostVariableName"] = "No Indigo variable with that name."
+        if house_kwh and not house_cost and "houseCostVariableName" not in errors:
+            errors["houseCostVariableName"] = "Fill in both house energy variables, or neither."
+        if house_cost and not house_kwh and "houseKwhVariableName" not in errors:
+            errors["houseKwhVariableName"] = "Fill in both house energy variables, or neither."
         # A malformed address would otherwise fail once per notification, for
         # ever, with nothing but an exception in the log to show for it.
         bad_addrs = [
@@ -1088,6 +1245,7 @@ class Plugin(indigo.PluginBase):
         # missing state as "no opinion", so accept it and say so ONCE, here,
         # when the choice is made, rather than on every tick or every restart.
         online_key = (valuesDict.get("sourceOnlineStateKey") or "").strip()
+        valuesDict["sourceOnlineStateKey"] = online_key
         if online_key and online_key not in indigo.devices[src_id].states:
             dev_name = indigo.devices[_i(devId, 0)].name if _i(devId, 0) in indigo.devices else "this appliance"
             self.logger.info(
@@ -1161,10 +1319,15 @@ class Plugin(indigo.PluginBase):
     def _send_pushover(self, dev, title, body):
         """Send a Pushover notification using per-device settings.
 
-        Returns the number of recipients it actually reached, so the test-message
-        action can report what happened rather than claiming success. The
-        notification path ignores it — a failure there is already logged.
+        Returns the number of recipients the message was handed to the Pushover
+        plugin for. That is not proof of delivery: a rejected user key does not
+        raise here. The notification path ignores it; a failure is logged.
+
+        The pushoverEnabled box (default ticked) switches the channel off for an
+        email-only appliance, quietly, instead of warning on every alert.
         """
+        if not _as_bool(dev.pluginProps.get("pushoverEnabled", True), True):
+            return 0
         pushover = indigo.server.getPlugin(PUSHOVER_PLUGIN)
         if not pushover or not pushover.isEnabled():
             self.logger.warning(
@@ -1214,12 +1377,12 @@ class Plugin(indigo.PluginBase):
     def _send_email(self, dev, subject, body):
         """Email the same notification to any per-device recipients.
 
-        Returns the number of addresses actually reached (see _send_pushover).
+        Returns the number of addresses handed to Email+ (see _send_pushover):
+        a later SMTP failure does not raise here.
 
-        Uses indigo.server.sendEmailTo() (NOT executeAction) — it bypasses
-        the cross-plugin prop-serialisation bug and picks the first Email+
-        SMTP device automatically. Each address is sent individually so one
-        bad address doesn't block the rest. Blank field = no email.
+        Uses indigo.server.sendEmailTo(), which picks the first Email+ SMTP
+        device, so no device id is needed. Each address is sent individually
+        so one bad address doesn't block the rest. Blank field = no email.
 
         The emailEnabled checkbox (default True) silences this channel without
         clearing the recipients — untick it to keep the addresses on file as a
@@ -1255,6 +1418,7 @@ class Plugin(indigo.PluginBase):
         "doorReady":      ("notifyDoorReady",      "titleDoorReady"),
         "socketReminder": ("notifySocketReminder", "titleSocketReminder"),
         "unloadReminder": ("notifyUnloadReminder", "titleUnloadReminder"),
+        "cycleOverrun":   ("notifyCycleOverrun",   "titleCycleOverrun"),
     }
 
     def _notify(self, dev, event_id):
@@ -1591,13 +1755,16 @@ class Plugin(indigo.PluginBase):
                     try:
                         dev = indigo.devices[dev_id]
                         self._tick_device(dev)
+                        self._tick_ok(dev_id)
                     except Exception:
-                        self.logger.exception(f"tick failed for device {dev_id}")
+                        self._tick_failed(dev_id, f"tick failed for device {dev_id}")
                 for dev_id in list(self.cool_devices.keys()):
                     try:
                         self._cool_tick(indigo.devices[dev_id])
+                        self._tick_ok(("cool", dev_id))
                     except Exception:
-                        self.logger.exception(f"tick failed for fridge or freezer {dev_id}")
+                        self._tick_failed(("cool", dev_id),
+                                          f"tick failed for fridge or freezer {dev_id}")
                 try:
                     self._cool_save()
                 except Exception:
@@ -1605,6 +1772,27 @@ class Plugin(indigo.PluginBase):
                 self.sleep(TICK_SECONDS)
         except self.StopThread:
             pass
+
+    def _tick_failed(self, key, what):
+        """Log a failed tick. Called from inside the except block.
+
+        The full traceback goes out the first time, when the error changes, and
+        then at most hourly; a fault that stands would otherwise write a whole
+        traceback every 20 seconds.
+        """
+        text = (traceback.format_exc().strip().splitlines() or ["unknown error"])[-1]
+        now  = time.time()
+        seen = self.tick_errors.get(key)
+        if seen is None or seen["text"] != text or now - seen["logged"] >= TICK_ERROR_REPEAT_SECONDS:
+            self.logger.exception(what)
+            self.tick_errors[key] = {"text": text, "logged": now}
+        elif self.debug:
+            self.logger.debug(f"{what} again: {text}")
+
+    def _tick_ok(self, key):
+        if self.tick_errors.pop(key, None) is not None:
+            self.logger.info(f"{'fridge or freezer' if isinstance(key, tuple) else 'device'} "
+                             f"{key[1] if isinstance(key, tuple) else key} is ticking properly again")
 
     # --------------------------------------------------------
     # Programme learning (1.14.0)
@@ -1831,10 +2019,16 @@ class Plugin(indigo.PluginBase):
         return None
 
     def _poll_door(self, dev, state, now):
-        """Follow the door sensor. Returns True when the load was emptied on this tick."""
+        """Follow the door sensor.
+
+        Returns (emptied on this tick, the reading: "open", "closed" or None).
+        A door first seen open (after a restart) is not taken as emptied, as
+        the plugin never saw it shut; _unload_step sends no reminder while it
+        reads open, though.
+        """
         cfg = _door_config(dev)
         if cfg is None:
-            return False
+            return False, None
         dr      = self.door_rt.setdefault(dev.id, {"prev": None, "opened_finishing": False, "fault": 0})
         reading = self._read_door(dev, cfg)
         prev    = dr["prev"]
@@ -1845,12 +2039,12 @@ class Plugin(indigo.PluginBase):
             if state == "doorWait":
                 if not _as_bool(dev.states.get("loadEmptied"), False):
                     self._mark_emptied(dev, now)
-                    return True
+                    return True, reading
             elif state == "finishing":
                 # Opened while the plugin was still waiting out the end-of-cycle
                 # debounce: counts as emptied if the cycle then really ends.
                 dr["opened_finishing"] = True
-        return False
+        return False, reading
 
     def _mark_emptied(self, dev, now):
         _write_state(dev, "loadEmptied", True)
@@ -1858,14 +2052,18 @@ class Plugin(indigo.PluginBase):
         log(f"{dev.name}: door opened after the cycle, so it has been emptied")
         self._notify(dev, "loadEmptied")
 
-    def _unload_step(self, dev, elapsed, door_delay, emptied):
+    def _unload_step(self, dev, elapsed, door_delay, emptied, reading="closed"):
         """Send the reminder to empty the appliance when one is due.
 
         Returns True while more reminders are still to come, which keeps the
-        appliance in doorWait past its socket reminder.
+        appliance in doorWait past its socket reminder. Only a door that reads
+        closed is reminded about: one that cannot be read (None) is not known
+        to be full, and is warned about already, and one standing open (first
+        seen open after a restart, when the opening was missed) is not shut on
+        a full load.
         """
         minutes = _i(dev.pluginProps.get("unloadReminderMinutes") or 0, 0)
-        if minutes <= 0 or emptied:
+        if minutes <= 0 or emptied or reading != "closed":
             return False
         limit = _i(dev.pluginProps.get("unloadReminderMax") or 3, 3)
         count = _i(dev.states.get("unloadReminderCount"), 0)
@@ -1904,8 +2102,14 @@ class Plugin(indigo.PluginBase):
             fault["logged"] = now
 
     def _clear_source_fault(self, dev):
-        """Clear a latched source fault once the meter reads properly again."""
-        if self.source_faults.pop(dev.id, None) is None:
+        """Clear a latched source fault once the meter reads properly again.
+
+        Also clears one of this plugin's own fault texts left on the device with
+        nothing latched: a fix in the settings dialog restarts the device, the
+        restart drops the latch, and the red error used to stay for ever.
+        """
+        latched = self.source_faults.pop(dev.id, None) is not None
+        if not latched and str(getattr(dev, "errorState", "") or "") not in SOURCE_FAULT_TEXTS:
             return
         self.logger.info(f"[{dev.name}] power meter readable again")
         try:
@@ -1914,9 +2118,24 @@ class Plugin(indigo.PluginBase):
             self.logger.debug("could not clear the device error state", exc_info=True)
 
     def _tick_device(self, dev):
+        """One tick of the appliance's cycle state machine.
+
+        Held under cycle_lock, and the device fetched again inside it, so a
+        Reset, Finish or programme action cannot land between the tick reading
+        the state and writing it back.
+        """
+        with self.cycle_lock:
+            try:
+                fresh = indigo.devices[dev.id]
+            except Exception:
+                fresh = dev
+            self._tick_device_locked(fresh)
+
+    def _tick_device_locked(self, dev):
         props        = dev.pluginProps
         src_id       = _i(props.get("sourceDeviceId"), 0)
-        state_key    = props.get("sourceStateKey", "powerWatts") or "powerWatts"
+        # Stripped like the other two names: the dialog strips when it checks.
+        state_key    = (props.get("sourceStateKey") or "").strip() or "powerWatts"
         energy_key   = (props.get("sourceEnergyStateKey", "energyKwhToday") or "").strip()
         run_w        = _f(props.get("runThresholdWatts"), 5.0)
         idle_w       = _f(props.get("idleThresholdWatts"), 2.0)
@@ -1925,123 +2144,174 @@ class Plugin(indigo.PluginBase):
         socket_delay = _i(props.get("socketReminderMinutes"), 30) * 60
         max_cycle_s  = _i(props.get("maxCycleMinutes"), 0) * 60
         stale_s      = _i(props.get("sourceStaleMinutes"), 0) * 60
+        now          = int(time.time())
+        state        = dev.states.get("cycleState", "idle")
+
+        def fault(key, message, ui_message):
+            self._set_source_fault(dev, key, message, ui_message)
+            # A meter fault must not silence the overrun watchdog: a cycle
+            # stuck open behind a fault is just as stuck.
+            if state in ("running", "finishing"):
+                self._check_cycle_overrun(dev, now, max_cycle_s)
 
         if src_id == 0 or src_id not in indigo.devices:
-            self._set_source_fault(
-                dev, "missing-device",
-                f"[{dev.name}] the power meter it watches is not configured or no longer "
-                f"exists (device id {src_id}). Open this appliance's settings and pick one.",
-                "no source device")
+            fault("missing-device",
+                  f"[{dev.name}] the power meter it watches is not configured or no longer "
+                  f"exists (device id {src_id}). Open this appliance's settings and pick one.",
+                  "no source device")
             return
 
         src = indigo.devices[src_id]
+        if not getattr(src, "enabled", True):
+            # A disabled device keeps its last states, which would be read as
+            # live for ever.
+            fault("disabled",
+                  f"[{dev.name}] meter '{src.name}' is disabled in Indigo, so its readings "
+                  f"are frozen. Enable it, or pick another meter in this appliance's settings.",
+                  "meter disabled")
+            return
         if state_key not in src.states:
             # Without this the read below silently returns 0.0 W, so a mistyped
             # state name leaves the appliance idle forever with nothing logged.
             keys = sorted(str(k) for k in src.states.keys() if not str(k).endswith(".ui"))
-            self._set_source_fault(
-                dev, f"missing-state:{state_key}",
-                f"[{dev.name}] meter '{src.name}' has no state called '{state_key}', so no "
-                f"power reading can be taken. Available states: "
-                f"{', '.join(keys[:12]) or '(none)'}",
-                "no power state")
+            fault(f"missing-state:{state_key}",
+                  f"[{dev.name}] meter '{src.name}' has no state called '{state_key}', so no "
+                  f"power reading can be taken. Available states: "
+                  f"{', '.join(keys[:12]) or '(none)'}",
+                  "no power state")
             return
 
         # Does the meter claim to be reachable? Worked out here, before the
         # silence check below, because the two answer different questions and
         # the order between them matters — see the comment there.
         #
-        # The state name is configurable (v1.9.0) — it was hardcoded to
-        # ShellyDirect's `deviceOnline`, so for a meter that calls it anything
-        # else the offline path simply never fired. A key that is absent from
+        # The state name is configurable (v1.9.0). A key that is absent from
         # the meter, or blanked in the settings, means "no opinion" and the
-        # appliance is treated as online, which is the old default-True
-        # behaviour and keeps every existing device working unchanged.
-        #
-        # Coerced rather than tested for truthiness: the state comes from a
-        # third-party plugin and a string "false" would otherwise read as True.
+        # appliance is treated as online, which keeps every existing device
+        # working unchanged. A word that says neither online nor offline is
+        # also taken as online, and said once, rather than read as offline.
         online_key = (props.get("sourceOnlineStateKey", "deviceOnline") or "").strip()
         if not online_key or online_key not in src.states:
             src_online = True
         else:
-            src_online = _as_bool(src.states.get(online_key, True), True)
+            raw_online = src.states.get(online_key)
+            src_online = _online_reading(raw_online)
+            if src_online is None:
+                src_online = True
+                note = (dev.id, f"online-word:{raw_online}")
+                if note not in self.noted:
+                    self.noted.add(note)
+                    self.logger.warning(
+                        f"[{dev.name}] meter '{src.name}' state '{online_key}' reads "
+                        f"{raw_online!r}, which says neither online nor offline, so the meter "
+                        f"is taken as online. Clear Meter online state key in this "
+                        f"appliance's settings if that state means something else.")
 
         # A meter can stop reporting without ever SAYING it is offline, and the
         # appliance then sits there looking idle for ever.
         #
         # Only checked while the meter claims to be ONLINE. A meter that honestly
-        # reports itself offline is a different thing entirely, and the path
-        # below handles it better: it moves the appliance to "off" and cancels
-        # any pending socket reminder. Raising "meter silent" first would block
-        # that and leave the appliance stuck in its old state — which is exactly
-        # what a live meter that had been off the network for 13 hours would
-        # have done here (found 28-07-2026, testing against real hardware).
+        # reports itself offline is handled by the offline path below, which
+        # moves the appliance to "off"; raising "meter silent" first would block
+        # that (found 28-07-2026, testing against real hardware).
         #
         # Off by default, because a meter that only writes a CHANGED value
         # legitimately looks silent whenever the appliance is idle.
         if src_online and stale_s > 0:
             silence = _source_silence_seconds(src)
             if silence is not None and silence >= stale_s:
-                self._set_source_fault(
-                    dev, "stale-source",
-                    f"[{dev.name}] meter '{src.name}' says it is online but has not reported "
-                    f"for {silence / 60:.0f} min (limit {stale_s // 60} min), so its readings "
-                    f"cannot be trusted. The appliance is left as it is until it reports again.",
-                    "meter silent")
+                fault("stale-source",
+                      f"[{dev.name}] meter '{src.name}' says it is online but has not reported "
+                      f"for {silence / 60:.0f} min (limit {stale_s // 60} min), so its readings "
+                      f"cannot be trusted. The appliance is left as it is until it reports again.",
+                      "meter silent")
                 return
 
+        # A power state that is there but blank, not a number or not finite is
+        # not a reading of 0 W. Taken as 0 W it ended real cycles early, and a
+        # NaN held a cycle in running for ever. While the meter says it is
+        # offline an unreadable value is expected and is not a fault.
+        watts = _f(src.states.get(state_key), None)
+        if watts is None and src_online:
+            fault(f"bad-value:{state_key}",
+                  f"[{dev.name}] meter '{src.name}' state '{state_key}' reads "
+                  f"{src.states.get(state_key)!r}, which is not a number of watts. The cycle "
+                  f"is left as it is until it reads properly.",
+                  "unreadable power")
+            return
+
         self._clear_source_fault(dev)
+        self._roll_month(dev, now)
 
-        watts = _f(src.states.get(state_key), 0.0)
-        now   = int(time.time())
-        state = dev.states.get("cycleState", "idle")
-
-        _write_state(dev, "currentWatts", value=watts, uiValue=f"{watts:.1f} W")
-        door_emptied_now = self._poll_door(dev, state, now)
+        if watts is not None:
+            _write_state(dev, "currentWatts", value=watts, uiValue=f"{watts:.1f} W")
+        door_emptied_now, door_reading = self._poll_door(dev, state, now)
+        rt = self.runtime.setdefault(dev.id, {"peak": 0.0, "kwh_start": None, "above": 0})
 
         if self.debug:
-            self.logger.debug(f"[{dev.name}] state={state} watts={watts:.1f}")
+            self.logger.debug(f"[{dev.name}] state={state} watts={watts}")
 
         # --------------------------------------------------------
         # Source online / offline handling (v1.2.5)
         #
-        # If the source device exposes a deviceOnline state and reports
-        # False, the appliance has been physically powered off (wall
-        # switch / unplugged → Shelly lost mains). In non-running
-        # states we drop straight to "off" — this cancels the pending
-        # socket-reminder Pushover. We ignore offline in "running" to
-        # avoid mid-cycle network blips falsely dropping cycle tracking.
-        #
-        # Default-True so devices that don't track online status (or
-        # never go offline) are unaffected.
+        # A meter that says it is offline in idle, finishing or doorWait is
+        # taken as the appliance switched off at the wall: the appliance goes
+        # to "off", which cancels the pending socket reminder. Offline is
+        # ignored in "running" so a mid-cycle network blip never drops the
+        # cycle. In finishing and doorWait a few offline readings in a row are
+        # needed first, so a blip during a pause cannot split one wash in two.
         # --------------------------------------------------------
-        # src_online was worked out above, before the silence check.
-
         if not src_online:
+            rt["offline"] = rt.get("offline", 0) + 1
+            if not rt.get("offline_since"):
+                rt["offline_since"] = now
             if state in _OFFLINE_OK_STATES:
-                if state != "off":
-                    # A cycle waiting out the end-of-cycle debounce is a real,
-                    # finished cycle — write its duration, peak and energy
-                    # before the appliance goes to "off", instead of losing it.
-                    if state == "finishing":
-                        low_since = _i(dev.states.get("lowSince"), 0) or now
-                        self.logger.info(
-                            f"[{dev.name}] the meter went offline while the cycle was "
-                            f"finishing — recording the cycle now, then marking the "
-                            f"appliance off. No door-ready alert will be sent."
-                        )
-                        self._enter_door_wait(dev, finished_at=low_since,
-                                              src=src, energy_key=energy_key)
-                    elif state == "doorWait" and not _as_bool(
-                            dev.states.get("doorNotified"), False):
-                        self.logger.info(
-                            f"[{dev.name}] the meter went offline before the door-ready "
-                            f"alert was due, so the cycle ended without one."
-                        )
-                    self._enter_off(dev)
+                if state in ("finishing", "doorWait") and rt["offline"] < OFFLINE_CONFIRM_TICKS:
+                    if self.debug:
+                        self.logger.debug(f"[{dev.name}] meter offline "
+                                          f"{rt['offline']}/{OFFLINE_CONFIRM_TICKS}")
+                    return
+                # A cycle waiting out the end-of-cycle debounce is a real,
+                # finished cycle — write its duration, peak and energy before
+                # the appliance goes to "off", instead of losing it.
+                if state == "finishing":
+                    low_since = _i(dev.states.get("lowSince"), 0)
+                    if low_since <= 0 or low_since > now:
+                        low_since = now
+                    self.logger.info(
+                        f"[{dev.name}] the meter went offline while the cycle was "
+                        f"finishing — recording the cycle now, then marking the "
+                        f"appliance off. No door-ready alert will be sent."
+                    )
+                    self._enter_door_wait(dev, finished_at=low_since,
+                                          src=src, energy_key=energy_key)
+                elif state == "doorWait" and not _as_bool(
+                        dev.states.get("doorNotified"), False):
+                    self.logger.info(
+                        f"[{dev.name}] the meter went offline before the door-ready "
+                        f"alert was due, so the cycle ended without one."
+                    )
+                self._enter_off(dev)
                 return
-            # state == "running": ignore offline, keep ticking
+            if state == "running":
+                offline_for = now - rt["offline_since"]
+                if offline_for >= OFFLINE_RUNNING_WARN_SECONDS and not rt.get("offline_warned"):
+                    rt["offline_warned"] = True
+                    self.logger.warning(
+                        f"[{dev.name}] meter '{src.name}' has said it is offline for "
+                        f"{_say_minutes(offline_for // 60)} while a cycle was running. The "
+                        f"cycle is kept open until the meter reports again. If the appliance "
+                        f"was switched off, use Finish Cycle Now or Reset Appliance to Idle.")
+            # running: ignore offline and keep ticking on whatever the meter
+            # still shows; with no reading at all, only the watchdog runs.
+            if watts is None:
+                if state == "running":
+                    self._check_cycle_overrun(dev, now, max_cycle_s)
+                return
         else:
+            rt["offline"] = 0
+            rt.pop("offline_since", None)
+            rt.pop("offline_warned", None)
             # Source is online — if we were sitting in "off", revert to
             # idle and continue into the FSM so an already-drawing
             # appliance is promoted to running on the same tick.
@@ -2050,11 +2320,14 @@ class Plugin(indigo.PluginBase):
                 self._reset_to_idle(dev)
                 state = "idle"
 
+        if state in ("running", "finishing"):
+            self._cycle_progress(dev, now)
+            self._follow_energy(dev, src, energy_key)
+
         if state == "idle":
             # Require consecutive above-threshold ticks before declaring a
             # cycle, so one stray reading cannot invent a whole cycle and its
             # three notifications (v1.7.0).
-            rt = self.runtime.setdefault(dev.id, {"peak": 0.0, "kwh_start": None, "above": 0})
             if watts >= run_w:
                 rt["above"] = rt.get("above", 0) + 1
                 if rt["above"] >= START_CONFIRM_TICKS:
@@ -2093,15 +2366,32 @@ class Plugin(indigo.PluginBase):
                     self.logger.debug(f"[{dev.name}] returned to running")
             else:
                 low_since = _i(dev.states.get("lowSince"), 0)
-                if low_since and (now - low_since) >= debounce_s:
+                if low_since <= 0 or low_since > now:
+                    # No record of when power dropped (a damaged state), or a
+                    # time in the future (the clock stepped back): count from
+                    # now, or the cycle would never end.
+                    self.logger.warning(
+                        f"[{dev.name}] the time power dropped reads {low_since}, which "
+                        + ("is in the future, so check the system clock"
+                           if low_since > now else "is not a time")
+                        + "; the end-of-cycle wait starts again from now.")
+                    _write_state(dev, "lowSince", value=now)
+                    low_since = now
+                if (now - low_since) >= debounce_s:
                     self._enter_door_wait(dev, finished_at=low_since,
                                           src=src, energy_key=energy_key)
 
         elif state == "doorWait":
             if watts >= run_w:
-                # new cycle - cancel pending notifications, jump to running
-                self._enter_running(dev, now, src, energy_key, watts)
-                return
+                # A new cycle needs the same readings in a row as one from idle,
+                # so one stray reading cannot start a phantom cycle and cancel
+                # this cycle's alerts. Until then the timers below carry on.
+                rt["above"] = rt.get("above", 0) + 1
+                if rt["above"] >= START_CONFIRM_TICKS:
+                    self._enter_running(dev, now, src, energy_key, watts)
+                    return
+            else:
+                rt["above"] = 0
             finished_at     = _i(dev.states.get("cycleFinishedAt"), 0)
             raw_elapsed     = now - finished_at if finished_at else 0
             if raw_elapsed < 0:
@@ -2115,12 +2405,31 @@ class Plugin(indigo.PluginBase):
             door_notified   = _as_bool(dev.states.get("doorNotified"), False)
             socket_notified = _as_bool(dev.states.get("socketNotified"), False)
 
+            # Alerts that fell due while the plugin was not running (a long
+            # stop) would arrive together about a cycle long over. The door
+            # alert unsent when the socket reminder is already due, or a socket
+            # reminder an hour overdue, can only mean that: send neither. The
+            # debounce is added because a cycle reaches doorWait that long
+            # after it finished, which is normal.
+            late_door   = (not door_notified and door_delay < socket_delay
+                           and elapsed >= socket_delay + debounce_s)
+            late_socket = (not socket_notified
+                           and elapsed >= socket_delay + debounce_s + LATE_ALERT_SECONDS)
+            if late_door or late_socket:
+                said = _say_when(finished_at) if finished_at > 0 else None
+                log(f"{dev.name}: the cycle finished"
+                    + (f" at {said}" if said else "")
+                    + ", but the plugin was not running when its alerts were due, so "
+                      "they are not sent now. Back to idle.")
+                self._reset_to_idle(dev)
+                return
+
             # Door sensor (1.14.0): keep reminding to empty it while it is
             # still full. hold stays True while more reminders are to come.
             hold = False
             if _door_config(dev) is not None:
                 emptied = door_emptied_now or _as_bool(dev.states.get("loadEmptied"), False)
-                hold = self._unload_step(dev, elapsed, door_delay, emptied)
+                hold = self._unload_step(dev, elapsed, door_delay, emptied, door_reading)
 
             # The notified flag is set BEFORE notifying on purpose: if a channel
             # blows up we must not re-notify every 20 seconds forever. _notify
@@ -2132,15 +2441,68 @@ class Plugin(indigo.PluginBase):
 
             if not socket_notified and elapsed >= socket_delay:
                 _write_state(dev, "socketNotified", value=True)
-                self._notify(dev, "socketReminder")
-                log(f"{dev.name}: socket-off reminder ({elapsed // 60} min after cycle end)")
+                if _is_switched_off(src):
+                    # The plug's own switch is already off: nothing to remind.
+                    log(f"{dev.name}: no socket-off reminder sent, as its plug is "
+                        f"already switched off")
+                else:
+                    self._notify(dev, "socketReminder")
+                    log(f"{dev.name}: socket-off reminder ({elapsed // 60} min after cycle end)")
                 # Job done - back to idle, ready for the next cycle, unless
                 # reminders to empty the appliance are still to come.
                 if not hold:
                     self._reset_to_idle(dev)
-            elif socket_notified and not hold and _door_config(dev) is not None:
-                # Held past the socket reminder for unload reminders, now finished.
+            elif socket_notified and not hold:
+                # Held past the socket reminder for unload reminders, now
+                # finished, or the door sensor was taken away meanwhile.
                 self._reset_to_idle(dev)
+
+    def _cycle_progress(self, dev, now):
+        """Keep how long the cycle has run, and when the plugin last ticked.
+
+        cycleElapsedMinutes is the cycle's age for control pages. lastTickAt,
+        kept at most every LAST_TICK_SAVE_SECONDS, lets a restart see that the
+        plugin missed part of the cycle (deviceStartComm).
+        """
+        started = _i(dev.states.get("cycleStartedAt"), 0)
+        minutes = max(0, (now - started) // 60) if started > 0 else 0
+        self._set_if_changed(dev, "cycleElapsedMinutes", minutes)
+        if now - _i(dev.states.get("lastTickAt"), 0) >= LAST_TICK_SAVE_SECONDS:
+            _write_state(dev, "lastTickAt", value=now)
+
+    def _follow_energy(self, dev, src, energy_key):
+        """Watch the kWh counter through the cycle for a reset.
+
+        A daily counter reset at midnight part-way through a cycle can climb
+        back above the start reading by the end, and end minus start then
+        gives a small figure that looks real. Any fall is remembered (in
+        memory and on the device), and the cycle's energy is then not recorded.
+        """
+        rt = self.runtime.setdefault(dev.id, {"peak": 0.0, "kwh_start": None, "above": 0})
+        if rt.get("kwh_start") is None or not energy_key or energy_key not in src.states:
+            return
+        reading = _f(src.states.get(energy_key), None)
+        if reading is None or reading < 0:
+            return
+        last = rt.get("kwh_last")
+        if last is None:
+            last = rt["kwh_start"]
+        if reading < last - KWH_FALL_TOLERANCE and not rt.get("kwh_reset"):
+            rt["kwh_reset"] = True
+            _write_state(dev, "cycleKwhReset", value=True)
+            if self.debug:
+                self.logger.debug(f"[{dev.name}] energy counter fell {last:.3f} -> {reading:.3f}")
+        rt["kwh_last"] = reading
+
+    def _roll_month(self, dev, now):
+        """Start the month's totals afresh when a new local month begins."""
+        month = datetime.fromtimestamp(now).strftime("%Y-%m")
+        if dev.states.get("totalsMonth") == month:
+            return
+        _write_state(dev, "totalsMonth", value=month)
+        _write_state(dev, "monthCycleCount", value=0)
+        _write_state(dev, "monthEnergyKwh", value=0.0, uiValue="0 kWh")
+        _write_state(dev, "monthCostGbp", value=0.0, uiValue="£0.00")
 
     # --------------------------------------------------------
     # Transitions
@@ -2174,9 +2536,12 @@ class Plugin(indigo.PluginBase):
             f"[{dev.name}] the cycle has been running {elapsed // 60} min, longer than "
             f"the {max_cycle_s // 60} min limit. The meter is probably stuck above the "
             f"run threshold, so the cycle will not end on its own and no door-ready "
-            f"alert will follow. Use the Reset Appliance to Idle action to clear it."
+            f"alert will follow. Use the Finish Cycle Now or Reset Appliance to Idle "
+            f"action to clear it."
         )
-        self._fire_event(dev, "cycleOverrun")
+        # Fires the cycleOverrun event as before, and sends a Pushover and email
+        # only when the appliance has Notify on overrun ticked (off by default).
+        self._notify(dev, "cycleOverrun")
 
     def _track_peak(self, dev, watts):
         """Update the in-cycle peak-watts tracker.
@@ -2216,6 +2581,13 @@ class Plugin(indigo.PluginBase):
             value=(kwh_start if kwh_start is not None else -1.0),
             uiValue=(f"{kwh_start:.3f} kWh" if kwh_start is not None else "n/a"),
         )
+        # Which meter and counter the baseline came from, so a baseline from
+        # another meter is never subtracted from this one (deviceStartComm).
+        self._set_if_changed(dev, "cycleKwhSource",
+                             f"{src.id}:{energy_key}" if kwh_start is not None else "")
+        self._set_if_changed(dev, "cycleKwhReset", False)
+        self._set_if_changed(dev, "cycleElapsedMinutes", 0)
+        _write_state(dev, "lastTickAt", value=now)
 
         house = _read_house_totals(dev)
         _write_state(dev, "cycleHouseKwhStart",
@@ -2289,6 +2661,9 @@ class Plugin(indigo.PluginBase):
         rt        = self.runtime.get(dev.id, {"peak": 0.0, "kwh_start": None})
         peak_w    = float(rt.get("peak", 0.0))
         kwh_start = rt.get("kwh_start")
+        # A fall in the counter seen at any point in the cycle (_follow_energy),
+        # kept on the device through a restart.
+        reset_seen = bool(rt.get("kwh_reset")) or _as_bool(dev.states.get("cycleKwhReset"), False)
 
         # Discard a cycle that fails the configured minimums before anything is
         # recorded or announced. Both default to 0 (off), so upgrading installs
@@ -2307,14 +2682,19 @@ class Plugin(indigo.PluginBase):
         kwh_known = False
         if kwh_start is not None and src is not None and energy_key:
             kwh_now = _f(src.states.get(energy_key), -1.0)
+            last    = rt.get("kwh_last")
+            if kwh_now >= 0 and last is not None and kwh_now < last - KWH_FALL_TOLERANCE:
+                reset_seen = True
             if kwh_now >= 0:
                 delta = kwh_now - kwh_start
                 # Counter rollover (e.g. energyKwhToday resetting at midnight)
                 # gives a negative delta. The cycle's real energy cannot be
                 # recovered, so report it as unmeasured rather than as a
                 # confident 0.000 kWh — and say so out loud, because a silent
-                # zero looks exactly like a cycle that used nothing.
-                if delta < 0:
+                # zero looks exactly like a cycle that used nothing. A reset
+                # the counter has since climbed back past the start from is
+                # caught by reset_seen: end minus start would look real.
+                if delta < 0 or reset_seen:
                     self.logger.warning(
                         f"[{dev.name}] the meter's energy counter reset part-way through "
                         f"this cycle ({kwh_start:.3f} -> {kwh_now:.3f} kWh), most likely "
@@ -2385,6 +2765,8 @@ class Plugin(indigo.PluginBase):
                     f"[{dev.name}] cycle priced at the import rate instead of the "
                     f"house's energy cost: {why}.")
         cost_gbp = kwh_used * rate_p / 100.0 if rate_p > 0 else 0.0
+        self._add_to_totals(dev, finished_at, kwh_used if kwh_known else None,
+                            cost_gbp if (kwh_known and rate_p > 0) else None)
         _write_state(dev, "lastCycleRateBasis", value=basis,
                      uiValue={"house": "house energy cost", "rate": "import rate"}.get(basis, "—"))
         _write_state(dev, "lastCycleCostGbp", value=round(cost_gbp, 3),
@@ -2445,8 +2827,28 @@ class Plugin(indigo.PluginBase):
         _write_state(dev, "cycleKwhStart",  value=-1.0, uiValue="n/a")
         _write_state(dev, "cycleHouseKwhStart",  value=-1.0, uiValue="n/a")
         _write_state(dev, "cycleHouseCostStart", value=-1.0, uiValue="n/a")
+        self._set_if_changed(dev, "cycleKwhSource", "")
+        self._set_if_changed(dev, "cycleKwhReset", False)
+        self._set_if_changed(dev, "cycleElapsedMinutes", 0)
+
+    def _add_to_totals(self, dev, finished_at, kwh, cost_gbp):
+        """Count a recorded cycle, and add its energy and cost to the month.
+
+        kwh and cost_gbp are None when they were not measured, so an unmeasured
+        cycle is counted without inventing a figure for it.
+        """
+        self._roll_month(dev, int(finished_at) if finished_at else int(time.time()))
+        _write_state(dev, "cycleCount", value=_i(dev.states.get("cycleCount"), 0) + 1)
+        _write_state(dev, "monthCycleCount", value=_i(dev.states.get("monthCycleCount"), 0) + 1)
+        if kwh is not None and kwh > 0:
+            total = round(_f(dev.states.get("monthEnergyKwh"), 0.0) + kwh, 3)
+            _write_state(dev, "monthEnergyKwh", value=total, uiValue=f"{total:.2f} kWh")
+        if cost_gbp is not None and cost_gbp > 0:
+            total = round(_f(dev.states.get("monthCostGbp"), 0.0) + cost_gbp, 3)
+            _write_state(dev, "monthCostGbp", value=total, uiValue=f"\u00a3{total:.2f}")
 
     def _reset_to_idle(self, dev):
+        self._set_if_changed(dev, "cycleElapsedMinutes", 0)
         _write_state(dev, "cycleState",     value="idle")
         _write_state(dev, "lowSince",       value=0)
         # Clear both alert latches too, so the next cycle starts from a known
@@ -2461,6 +2863,7 @@ class Plugin(indigo.PluginBase):
         (wall switch / unplugged). Clears any pending socket-reminder
         timing — when source comes back online we revert to idle.
         """
+        self._set_if_changed(dev, "cycleElapsedMinutes", 0)
         _write_state(dev, "cycleState",     value="off")
         _write_state(dev, "lowSince",       value=0)
         _write_state(dev, "doorNotified",   value=False)
@@ -2472,19 +2875,29 @@ class Plugin(indigo.PluginBase):
     # Action handlers
     # --------------------------------------------------------
 
-    def _action_device(self, action):
-        """The applianceMonitor device an action was aimed at, or None.
+    def _action_device(self, action, allowed=(APPLIANCE_TYPE,)):
+        """The device an action was aimed at, or None.
 
         An action group saved against a device that has since been deleted
-        still fires, so this must not assume the id resolves.
+        still fires, so this must not assume the id resolves. A script can
+        also aim an action at any device id, so the device must be one of this
+        plugin's, of a type the action is for.
         """
         dev_id = getattr(action, "deviceId", 0)
         try:
-            return indigo.devices[dev_id]
+            dev = indigo.devices[dev_id]
         except Exception:
             self.logger.error(
                 f"action was aimed at device id {dev_id}, which no longer exists")
             return None
+        owner = getattr(dev, "pluginId", self.pluginId)
+        kind  = getattr(dev, "deviceTypeId", "") or APPLIANCE_TYPE
+        if owner != self.pluginId or kind not in allowed:
+            self.logger.error(
+                f"action was aimed at '{dev.name}', which is not a device this action is "
+                f"for, so nothing was done")
+            return None
+        return dev
 
     def actionResetToIdle(self, action):
         """Put a stuck appliance back to idle, recording nothing.
@@ -2493,19 +2906,48 @@ class Plugin(indigo.PluginBase):
         really ended has no honest duration, peak or energy, and a fabricated
         figure in the history would be worse than a gap.
         """
-        dev = self._action_device(action)
-        if dev is None:
-            return
-        was     = dev.states.get("cycleState", "idle")
-        started = _i(dev.states.get("cycleStartedAt"), 0)
-        ran_for = (int(time.time()) - started) // 60 if started else 0
-        self._reset_to_idle(dev)
-        self._clear_cycle_metrics(dev)
-        _write_state(dev, "cycleStartedAt", value=0)
-        _write_state(dev, "lastCycleMinutes", value=0)
-        log(f"{dev.name}: reset to idle by hand (was '{was}'"
-            + (f", running {ran_for} min" if was in ("running", "finishing") and started else "")
-            + "). Nothing recorded for the abandoned cycle.")
+        with self.cycle_lock:
+            dev = self._action_device(action)
+            if dev is None:
+                return
+            was     = dev.states.get("cycleState", "idle")
+            started = _i(dev.states.get("cycleStartedAt"), 0)
+            ran_for = (int(time.time()) - started) // 60 if started else 0
+            self._reset_to_idle(dev)
+            self._clear_cycle_metrics(dev)
+            _write_state(dev, "cycleStartedAt", value=0)
+            _write_state(dev, "lastCycleMinutes", value=0)
+            log(f"{dev.name}: reset to idle by hand (was '{was}'"
+                + (f", running {ran_for} min" if was in ("running", "finishing") and started else "")
+                + "). Nothing recorded for the abandoned cycle.")
+
+    def actionFinishCycleNow(self, action):
+        """End the cycle in progress now and record it, as if power had dropped.
+
+        For a cycle the plugin cannot end by itself (a meter stuck above the run
+        threshold, or one that went offline mid-cycle). The cycle ends now, or
+        when power dropped if it was already finishing, and the usual door-ready
+        and socket alerts follow.
+        """
+        with self.cycle_lock:
+            dev = self._action_device(action)
+            if dev is None:
+                return
+            state = dev.states.get("cycleState", "idle")
+            if state not in ("running", "finishing"):
+                log(f"{dev.name}: Finish Cycle Now did nothing, as no cycle is running "
+                    f"(it is '{state}')")
+                return
+            now         = int(time.time())
+            finished_at = now
+            low_since   = _i(dev.states.get("lowSince"), 0)
+            if state == "finishing" and 0 < low_since <= now:
+                finished_at = low_since
+            src_id     = _i(dev.pluginProps.get("sourceDeviceId"), 0)
+            src        = indigo.devices[src_id] if src_id in indigo.devices else None
+            energy_key = (dev.pluginProps.get("sourceEnergyStateKey", "energyKwhToday") or "").strip()
+            log(f"{dev.name}: cycle finished by hand")
+            self._enter_door_wait(dev, finished_at=finished_at, src=src, energy_key=energy_key)
 
     def actionSendTestNotification(self, action):
         """Prove the notification channels work without waiting for a cycle.
@@ -2514,19 +2956,24 @@ class Plugin(indigo.PluginBase):
         actually configured rather than something adjacent to it. The
         appliance's state is untouched.
         """
-        dev = self._action_device(action)
+        dev = self._action_device(action, allowed=(APPLIANCE_TYPE, COOLING_TYPE))
         if dev is None:
             return
         title = "Appliance Monitor test"
         body  = (f"This is a test message from Appliance Monitor for the "
                  f"{_friendly_name(dev)}. If you can read it, its notifications "
                  f"are working.")
-        sent_p = self._send_pushover(dev, title, body)
-        sent_e = self._send_email(dev, title, body)
+        handed_p = self._send_pushover(dev, title, body)
+        handed_e = self._send_email(dev, title, body)
         email_off = not _as_bool(dev.pluginProps.get("emailEnabled", True), True)
-        log(f"{dev.name}: test notification sent. Pushover delivered to {sent_p} recipient(s), "
-            f"email delivered to {sent_e} recipient(s)"
-            + (" (email is switched off for this appliance)" if email_off else ""))
+        # Handed over, not delivered: a rejected user key or a later SMTP
+        # failure does not come back here.
+        log(f"{dev.name}: test notification handed to Pushover for "
+            f"{_plural(handed_p, 'recipient')} and to Email+ for "
+            f"{handed_e} address{'' if handed_e == 1 else 'es'}"
+            + (" (email is switched off for this appliance)" if email_off else "")
+            + ". Check the phone and inbox, and the Pushover and Email+ lines in the log, "
+              "to see that they arrived.")
 
     def doorSensorMenuList(self, filter="", valuesDict=None, typeId="", targetId=0):
         """The door sensor menu: none first, then every device except this appliance."""
@@ -2551,27 +2998,35 @@ class Plugin(indigo.PluginBase):
             self.logger.exception("could not list the learned programmes")
         if typeId == "forgetProgramme" and entries:
             entries.append(("all", "All programmes"))
-        return entries or [("", "No programmes learned yet")]
+        # A non-empty id: the Indigo client drops a dynamic list's "" item, and
+        # with it the reason the menu is empty.
+        return entries or [("none", "No programmes learned yet")]
 
     def validateActionConfigUi(self, valuesDict, typeId, deviceId):
         errors = indigo.Dict()
+        chosen = (valuesDict.get("programme") or "").strip()
+        if typeId in ("nameProgramme", "forgetProgramme"):
+            if chosen == "none":
+                errors["programme"] = "No programmes have been learned yet."
+            elif not chosen:
+                errors["programme"] = ("Choose a programme." if typeId == "nameProgramme"
+                                       else "Choose a programme, or all of them.")
         if typeId == "nameProgramme":
-            if not (valuesDict.get("programme") or "").strip():
-                errors["programme"] = "Choose a programme."
             new_name = (valuesDict.get("newName") or "").strip()
             if not new_name:
                 errors["newName"] = "Type the name to give it."
             elif len(new_name) > 40:
                 errors["newName"] = "Keep the name to 40 characters or fewer."
-        elif typeId == "forgetProgramme":
-            if not (valuesDict.get("programme") or "").strip():
-                errors["programme"] = "Choose a programme, or all of them."
         if errors:
             return (False, valuesDict, errors)
         return (True, valuesDict)
 
     def actionNameProgramme(self, action):
         """Give a learned programme a name you will recognise."""
+        with self.cycle_lock:
+            self._name_programme(action)
+
+    def _name_programme(self, action):
         dev = self._action_device(action)
         if dev is None:
             return
@@ -2596,6 +3051,10 @@ class Plugin(indigo.PluginBase):
 
     def actionForgetProgramme(self, action):
         """Forget one learned programme, or all of them."""
+        with self.cycle_lock:
+            self._forget_programme(action)
+
+    def _forget_programme(self, action):
         dev = self._action_device(action)
         if dev is None:
             return
@@ -2631,8 +3090,21 @@ class Plugin(indigo.PluginBase):
             if not self.cool_devices:
                 log("No Appliance Monitor devices configured.")
             return
-        for dev_id in self.devices:
-            dev = indigo.devices[dev_id]
+        for dev_id in list(self.devices):
+            try:
+                dev = indigo.devices[dev_id]
+            except Exception:
+                log(f"Appliance device {dev_id} could not be read, so it is left out.")
+                continue
+            props   = dev.pluginProps
+            src_id  = _i(props.get("sourceDeviceId"), 0)
+            src     = indigo.devices[src_id] if src_id in indigo.devices else None
+            pkey    = (props.get("sourceStateKey") or "").strip() or "powerWatts"
+            okey    = (props.get("sourceOnlineStateKey", "deviceOnline") or "").strip()
+            fault   = self.source_faults.get(dev_id)
+            meter   = (f"meter='{src.name}' {pkey}={src.states.get(pkey)!r} "
+                       + (f"{okey}={src.states.get(okey)!r} " if okey and okey in src.states else "")
+                       if src is not None else f"meter=missing(id {src_id}) ")
             log(
                 f"{dev.name}: state={dev.states.get('cycleState')} "
                 f"watts={dev.states.get('currentWatts')} "
@@ -2642,8 +3114,20 @@ class Plugin(indigo.PluginBase):
                 f"lastCycle={dev.states.get('lastCycleMinutes')}min "
                 f"peak={dev.states.get('lastCyclePeakWatts')}W "
                 f"kwh={dev.states.get('lastCycleEnergyKwh')} "
+                f"cost={dev.states.get('lastCycleCostGbp')} "
+                f"rate={dev.states.get('lastCycleRateP')}p "
+                f"basis={dev.states.get('lastCycleRateBasis')!r} "
+                f"kwhStart={dev.states.get('cycleKwhStart')} "
+                f"kwhReset={dev.states.get('cycleKwhReset')} "
+                f"houseKwhStart={dev.states.get('cycleHouseKwhStart')} "
+                f"houseCostStart={dev.states.get('cycleHouseCostStart')} "
                 f"doorNotified={dev.states.get('doorNotified')} "
-                f"socketNotified={dev.states.get('socketNotified')}"
+                f"socketNotified={dev.states.get('socketNotified')} "
+                f"run={props.get('runThresholdWatts')}W idle={props.get('idleThresholdWatts')}W "
+                f"debounce={props.get('debounceMinutes')}min "
+                + meter
+                + f"energyKey={props.get('sourceEnergyStateKey')!r} "
+                f"fault={fault['key'] if fault else 'none'}"
             )
 
     def showPluginInfo(self, valuesDict=None, typeId=None):

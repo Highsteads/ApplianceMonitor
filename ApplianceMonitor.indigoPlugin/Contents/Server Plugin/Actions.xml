@@ -16,12 +16,22 @@
         </ConfigUI>
     </Action>
 
+    <Action id="finishCycleNow" deviceFilter="self.applianceMonitor" uiPath="ApplianceActions">
+        <Name>Finish Cycle Now</Name>
+        <CallbackMethod>actionFinishCycleNow</CallbackMethod>
+        <ConfigUI>
+            <Field id="instructions" type="label" fontSize="small">
+                <Label>Ends the cycle in progress now and records it, as if the power had dropped: its length, peak and energy are kept, and the door-ready and socket alerts follow as usual. Use it for a cycle the plugin cannot end by itself, such as one whose meter is stuck above the run threshold or went offline part-way through. Reset Appliance to Idle clears a cycle without recording it.</Label>
+            </Field>
+        </ConfigUI>
+    </Action>
+
     <Action id="sendTestNotification" deviceFilter="self" uiPath="ApplianceActions">
         <Name>Send Test Notification</Name>
         <CallbackMethod>actionSendTestNotification</CallbackMethod>
         <ConfigUI>
             <Field id="instructions" type="label" fontSize="small">
-                <Label>Sends a test message through whichever channels this appliance has switched on, so you can prove Pushover and email work without waiting for a real cycle. It uses the appliance's own recipients and settings, and reports in the log what was delivered. The appliance's state is not touched.</Label>
+                <Label>Sends a test message through whichever channels this appliance has switched on, so you can prove Pushover and email work without waiting for a real cycle. It uses the appliance's own recipients and settings, and says in the log how many it handed to Pushover and Email+. The appliance's state is not touched.</Label>
             </Field>
         </ConfigUI>
     </Action>

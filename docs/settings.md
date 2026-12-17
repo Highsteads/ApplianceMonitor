@@ -27,7 +27,7 @@ Open these by double-clicking an Appliance Monitor device in Indigo. A change ta
 | **Power state name** | The name of the meter's reading that gives the power in watts. Indigo will not save a name the meter does not have, and lists the ones it does have. | `powerWatts` |
 | **Energy state name (optional)** | The name of the meter's running energy count in kWh. Leave it blank if the meter has none, and cycles are recorded without their energy. A daily count that resets at midnight works, but a cycle running past midnight is then recorded without its energy. | `energyKwhToday` |
 | **Rate variable (optional)** | The name of an Indigo variable holding your electricity price in **pence per kWh**, such as `24.5`. When it is set, each finished cycle is given a cost, using the price at the end of the cycle. The variable must exist, and the price must be between 0.5 and 200 pence. Leave it blank for no costs. | blank |
-| **House energy total variable (optional)** | For a house with a battery or solar. The name of a variable an energy manager keeps as a running total of the energy the house has used, in kWh. SigenEnergyManager calls it `house_energy_kwh_total`. Set it with the next one. | blank |
+| **House energy total variable (optional)** | For a house with a battery or solar. The name of a variable an energy manager keeps as a running total of the energy the house has used, in kWh. SigenEnergyManager calls it `house_energy_kwh_total`. Set it with the next one: the dialog will not save one without the other, or a name with no Indigo variable behind it. | blank |
 | **House energy cost variable (optional)** | The running total of what that energy cost, in pounds. SigenEnergyManager calls it `house_energy_cost_gbp_total`. With both set, each cycle is priced at what the house's energy cost while it ran: battery energy at what charging the battery cost, solar at nothing. If either cannot be read, or the two do not make sense, the rate variable is used instead and the Event Log says why. | blank |
 
 The starting names are the ones my Shelly Direct plugin uses. For another meter, look at its device in Indigo to see what its readings are called.
@@ -47,7 +47,7 @@ The starting names are the ones my Shelly Direct plugin uses. For another meter,
 | **End-of-cycle debounce (min)** | How long the power must stay low before the cycle counts as ended, so a rest in the middle of a cycle is not taken as the end. 0 ends the cycle on the first low reading, which only suits an appliance that never rests part-way through. | 3 |
 | **Ignore cycles shorter than (min)** | A finished cycle shorter than this is thrown away — nothing is recorded and no door-ready or socket-reminder alert or trigger follows — and the Event Log says so. It stops a short burst of standby power being reported as a wash. 0 switches it off. | 0 |
 | **Ignore cycles peaking below (W)** | A finished cycle whose highest reading never reached this is thrown away in the same way. Set it well above standby but below the appliance's real running draw. 0 switches it off. | 0 |
-| **Warn if a cycle runs longer than (min)** | Runs the **Cycle Overrun** trigger and puts a warning in the Event Log, once, if a cycle is still going after this long. It does not end the cycle. It must be longer than the debounce time. 0 switches it off. | 0 |
+| **Warn if a cycle runs longer than (min)** | Runs the **Cycle Overrun** trigger and puts a warning in the Event Log, once, if a cycle is still going after this long, and sends an alert if **Notify on overrun** is ticked. It does not end the cycle: **Finish Cycle Now** does. It must be longer than the debounce time. 0 switches it off. | 0 |
 
 ### Checking the meter is working
 
@@ -81,13 +81,16 @@ Not yet proven on a real appliance.
 
 | Setting | What it does | To start with |
 |---|---|---|
+| **Send by Pushover** | Untick for an appliance that alerts by email only. The ticks below then choose what is emailed. | Ticked |
 | **Notify on cycle start** | Send an alert when a cycle starts. | Unticked |
 | **Notify on door ready** | Send an alert when the door is ready. | Ticked |
-| **Notify on socket reminder** | Send the reminder to switch the socket off. | Ticked |
+| **Notify on socket reminder** | Send the reminder to switch the socket off. No reminder goes when the meter is a plug whose own switch is already off. | Ticked |
+| **Notify on overrun** | Send an alert when a cycle runs longer than **Warn if a cycle runs longer than (min)**. | Unticked |
 | **Name used in messages** | What the alerts call the appliance, as you would say it after "the", such as washing machine. Blank works it out from the device's name. | blank |
 | **Cycle-started title** | The title of the cycle-start alert. Blank gives the name and "started", such as "Washing machine started". | blank |
 | **Door-ready title** | The title of the door-ready alert. Blank gives the name and "finished", such as "Washing machine finished". | blank |
 | **Socket-reminder title** | The title of the socket reminder. Blank gives "Switch off the washing machine socket", with your name. | blank |
+| **Overrun title** | The title of the overrun alert. Blank gives the name and "still running". | blank |
 | **Pushover priority** | Pushover's own priority for the alert: No notification, Silent, Normal, High or Emergency. | Normal |
 | **Pushover sound** | The sound the phone makes: `vibrate` for a silent buzz, `pushover` for Pushover's usual tone, or any other Pushover sound name. | `vibrate` |
 | **Pushover user token (optional)** | A Pushover user key to send the alerts to instead of the person set up in the Pushover plugin. Leave it blank to use that person. | blank |

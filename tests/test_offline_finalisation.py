@@ -30,7 +30,8 @@ def test_offline_while_finishing_records_the_cycle_before_going_off(
     _mid_cycle(plugin, appliance, meter)
     meter.states["deviceOnline"] = False
     with caplog.at_level(logging.INFO, logger="appliancemonitor.test"):
-        plugin._tick_device(appliance)
+        for _ in range(plugin_mod.OFFLINE_CONFIRM_TICKS):
+            plugin._tick_device(appliance)
     assert appliance.states["cycleState"] == "off"
     # The cycle it was in the middle of is now on record.
     assert appliance.states["lastCycleMinutes"] == 60
@@ -58,7 +59,8 @@ def test_offline_in_doorwait_before_the_alert_says_so(plugin, appliance, meter,
                              "cycleFinishedAt": T0 + 3600})
     meter.states["deviceOnline"] = False
     with caplog.at_level(logging.INFO, logger="appliancemonitor.test"):
-        plugin._tick_device(appliance)
+        for _ in range(plugin_mod.OFFLINE_CONFIRM_TICKS):
+            plugin._tick_device(appliance)
     assert appliance.states["cycleState"] == "off"
     assert any("without one" in r.getMessage() for r in caplog.records)
 

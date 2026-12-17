@@ -59,9 +59,23 @@ If the power rises to the run threshold again before then, a new cycle has start
 
 Many plugs and meters say whether they can be reached. Shelly Direct's plugs have a reading called `deviceOnline` for this, and the plugin looks for it to start with. If your meter has no reading by that name, the plugin treats it as always online.
 
-If the meter says it is offline while the appliance is **idle**, **finishing** or **doorWait**, the plugin takes it that the appliance has been switched off at the wall. The appliance shows **off**, and any socket reminder still to come is cancelled, because the socket is already off. If the cycle was **finishing**, it is recorded first, but no door-ready alert follows. When the meter comes back, the appliance goes back to **idle**.
+If the meter says it is offline while the appliance is **idle**, **finishing** or **doorWait**, the plugin takes it that the appliance has been switched off at the wall. The appliance shows **off**, and any socket reminder still to come is cancelled, because the socket is already off. In **finishing** and **doorWait** the meter has to say so three times in a row, about a minute, so a Wi-Fi hiccup during a pause in a wash does not split it into two cycles. If the cycle was **finishing**, it is recorded first, but no door-ready alert follows. When the meter comes back, the appliance goes back to **idle**.
 
-While the appliance is **running**, the plugin takes no notice of the meter being offline, so a Wi-Fi hiccup in the middle of a wash does not lose the cycle.
+The meter's online reading can be true or false, or a word such as *online*, *offline*, *available* or *unavailable*. A word that says neither is taken as online, and the Event Log says so once.
+
+While the appliance is **running**, the plugin takes no notice of the meter being offline, so a Wi-Fi hiccup in the middle of a wash does not lose the cycle. If the meter stays offline for two hours while a cycle runs, the Event Log warns once; use **Finish Cycle Now** or **Reset Appliance to Idle** if the appliance was switched off.
+
+## After the plugin has been stopped
+
+If the plugin, or the server, was stopped for more than 15 minutes part-way through a running cycle, the plugin cannot know when the cycle really ended, so it records the cycle without its length. If a door-ready alert or socket reminder fell due while it was stopped, it sends neither when it starts again, because they would arrive about a cycle long over: the Event Log says so and the appliance goes back to **idle**.
+
+## A power reading that cannot be read
+
+A meter whose power reading is blank, not a number, or disabled in Indigo is a fault, shown in red on the appliance, and the cycle is left as it is until the meter reads properly again. It is never taken as 0 W, which would end a real cycle early. While the meter says it is offline, a blank reading is expected and is not a fault. A warning for a cycle that runs too long still goes out during a fault.
+
+## Energy used
+
+The energy used is the meter's count at the end of the cycle less its count at the start. The plugin watches the count throughout the cycle, so if it falls at any point (a daily count reset at midnight, say), the cycle's energy is not recorded and no cost is shown, even if the count has climbed back above where it started by the end. The same goes when the meter or its energy reading is changed part-way through a cycle.
 
 ## Not believing everything the meter says
 
