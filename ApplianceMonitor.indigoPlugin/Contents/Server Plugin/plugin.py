@@ -5,9 +5,9 @@
 #              by a power-monitoring device (e.g. Shelly). Sends Pushover
 #              notifications directly and also fires three Indigo custom
 #              events: cycleStarted, doorReady, socketReminder.
-# Author:      CliveS & Claude Opus 5, Claude Opus 5.5, Claude Fable 5.2, Claude Sonnet 5.5
-# Date:        17-12-2026
-# Version:     1.16.0
+# Author:      CliveS & Claude Opus 5, Claude Opus 5.5, Claude Fable 5.2, Claude Sonnet 5.5; Claude Opus 5.6 (1.16.1)
+# Date:        22-12-2026
+# Version:     1.16.1
 #
 # v1.16.0 (17-12-2026): deep review fixes (65 confirmed findings, batches A
 #   and B, merged) and new actions. Fridge: a run must last a minute to end
@@ -350,7 +350,7 @@ import traceback
 # ============================================================
 
 PLUGIN_ID       = "com.clives.indigoplugin.appliancemonitor"
-PLUGIN_VERSION  = "1.16.0"
+PLUGIN_VERSION  = "1.16.1"
 PUSHOVER_PLUGIN = "io.thechad.indigoplugin.pushover"
 TICK_SECONDS    = 20
 

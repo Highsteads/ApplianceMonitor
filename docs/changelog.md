@@ -7,6 +7,10 @@ nav_order: 10
 
 The newest version is at the top.
 
+## 1.16.1 — 22 December 2026
+
+The length of a finished cycle is given to the nearest minute, so 57 minutes and 58 seconds reads as 58 and not 57. Cycles already recorded stay as they are.
+
 ## 1.16.0 — 17 December 2026
 
 **Fixes from a deep review.** A review of the whole plugin found 65 faults, all now put right. The two that matter most:

@@ -2,7 +2,7 @@
 
 **Know when the washing is done, and when the fridge is in trouble, from the power they draw.**
 
-**Version:** 1.16.0 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later, and a plug or meter that reports watts
+**Version:** 1.16.1 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later, and a plug or meter that reports watts
 
 **[Read the full guide](https://highsteads.github.io/ApplianceMonitor/)** — setting up, what everything means, and what to do when something goes wrong.
 
@@ -43,6 +43,8 @@ Any Indigo device that reports an appliance's power in watts. I use Shelly plugs
 The [full guide](https://highsteads.github.io/ApplianceMonitor/) goes through each step, explains every setting, and shows how to tune the thresholds for other appliances.
 
 ## What's new
+
+**v1.16.1** — The length of a finished cycle is given to the nearest minute, so 57 minutes and 58 seconds reads as 58 and not 57. Cycles already recorded stay as they are.
 
 **v1.16.0** — Fixes from a deep review (65 faults found and put right) and a few new things. The two that matter most: a single blip of power could make the fridge alarm say *running again* and then *has not run* all over again, and an unreadable power reading could be taken as 0 W and end a wash early. Both are fixed. New: a **Finish Cycle Now** action, **Programme Recognised** and **Nearly Finished** triggers, the minutes a cycle has run, cycle and month counts with energy and cost, an optional alert when a cycle overruns, and **Send by Pushover** and **Meter online state key** on the fridge monitor. Also six things other monitors have, each off until you set it: quiet hours that hold the finished message until morning, a **Mark as Emptied** action and menu item (empty-it reminders now work without a door sensor), an almost-done message with the finish time, joining a dryer's anti-crease turns into one cycle, recording a cycle cut short by a power loss, and a **Show All Appliances** summary. Some behaviour changes on purpose: switching off takes about a minute while finishing or waiting for the door, a door or socket reminder that falls due during a long stop is dropped rather than sent late, and a cycle under ten minutes is not learned as a programme. The new triggers, the six new features and the fridge check for a compressor that hardly ever stops are not yet proven on a real appliance.
 
