@@ -169,3 +169,35 @@ def test_shortest_cycle_setting_still_counts_whole_minutes(plugin, appliance, me
                         peak_w=2000.0, kwh_start=0.0, kwh_now=0.1)
     assert "lastCycleMinutes" not in states or states["lastCycleMinutes"] != 10
     assert states["cycleState"] == "idle"
+
+
+def test_learning_price_and_energy_check_still_get_whole_minutes(plugin, appliance, meter,
+                                                                 plugin_mod, monkeypatch):
+    """Rounding is for show: 57 minutes 58 seconds is still 57 to everything that works it out."""
+    from conftest import FakeVariable
+    plugin_mod.indigo.variables["house_kwh"] = FakeVariable("house_kwh", "10")
+    appliance.pluginProps["houseKwhVariableName"] = "house_kwh"
+    appliance.pluginProps["learnProgrammes"] = True
+    seen = {}
+
+    def learn(dev, started_at, minutes, duration_known, kwh):
+        seen["learned"] = minutes
+        return ""
+
+    def check(dev, kwh_used, peak_w, minutes, *args, **kwargs):
+        seen["checked"] = minutes
+        return kwh_used
+
+    def price(start, totals, kwh, minutes):
+        seen["priced"] = minutes
+        return None, "test"
+
+    monkeypatch.setattr(plugin, "_learn_cycle", learn)
+    monkeypatch.setattr(plugin, "_plausible_cycle_kwh", check)
+    monkeypatch.setattr(plugin_mod, "_house_cycle_rate", price)
+    monkeypatch.setattr(plugin_mod, "_learning_on", lambda dev: True)
+    states = _run_cycle(plugin, appliance, meter,
+                        started_at=T0, finished_at=T0 + 3478,
+                        peak_w=2000.0, kwh_start=0.0, kwh_now=0.7)
+    assert states["lastCycleMinutes"] == 58
+    assert seen == {"learned": 57, "checked": 57, "priced": 57}
