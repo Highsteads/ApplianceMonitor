@@ -43,7 +43,7 @@ The three times marked **(epoch)** are stored as a count of seconds since 1 Janu
 | Shown as | What it means |
 |---|---|
 | **Cycle Finished (epoch)** | When the power stopped at the end of the last cycle. |
-| **Last Cycle (min)** | How long the last cycle ran, in minutes, from its start to the moment the power stopped. |
+| **Last Cycle (min)** | How long the last cycle ran, to the nearest minute, from its start to the moment the power stopped. |
 | **Last Cycle Peak (W)** | Its highest power draw. |
 | **Last Cycle Energy (kWh)** | The energy it used. It shows **n/a** when the plugin could not measure it — the meter has no energy count, the count reset part-way through, or the figure was impossible. |
 | **Last Cycle Cost (GBP)** | What it cost, in pounds: the energy used times the price below. It shows **—** when there is no cost to show. |

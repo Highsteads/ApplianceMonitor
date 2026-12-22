@@ -131,3 +131,41 @@ def test_negative_duration_from_clock_step_does_not_poison_the_ceiling(plugin, a
                         peak_w=2000.0, kwh_start=0.0, kwh_now=0.5)
     assert states["lastCycleMinutes"] == 0
     assert states["lastCycleEnergyKwh"] == pytest.approx(0.5)
+
+
+# --------------------------------------------------------------------------
+# The length shown is the nearest minute, not the whole minutes passed.
+# --------------------------------------------------------------------------
+
+@pytest.mark.parametrize("seconds, minutes", [(3478, 58), (3449, 57), (3450, 58), (3600, 60)])
+def test_last_cycle_length_is_the_nearest_minute(plugin, appliance, meter, indigo_mod,
+                                                 seconds, minutes):
+    states = _run_cycle(plugin, appliance, meter,
+                        started_at=T0, finished_at=T0 + seconds,
+                        peak_w=2000.0, kwh_start=0.0, kwh_now=0.7)
+    assert states["lastCycleMinutes"] == minutes
+    assert any(f"duration {minutes} min" in m for m, _ in indigo_mod.server.lines)
+
+
+def test_last_cycle_length_is_returned_rounded(plugin, appliance, meter):
+    appliance.states["cycleStartedAt"] = T0
+    plugin.runtime[appliance.id] = {"peak": 2000.0, "kwh_start": None, "above": 0}
+    figures = plugin._enter_door_wait(appliance, finished_at=T0 + 3478, src=meter)
+    assert figures["lastCycleMinutes"] == 58
+
+
+def test_last_cycle_length_is_nought_when_the_start_is_unknown(plugin, appliance, meter):
+    states = _run_cycle(plugin, appliance, meter,
+                        started_at=0, finished_at=T0 + 3478,
+                        peak_w=2000.0, kwh_start=0.0, kwh_now=0.7)
+    assert states["lastCycleMinutes"] == 0
+
+
+def test_shortest_cycle_setting_still_counts_whole_minutes(plugin, appliance, meter):
+    """Rounding is for show: 9 minutes 45 seconds is still under a 10 minute minimum."""
+    appliance.pluginProps["minCycleMinutes"] = "10"
+    states = _run_cycle(plugin, appliance, meter,
+                        started_at=T0, finished_at=T0 + 585,
+                        peak_w=2000.0, kwh_start=0.0, kwh_now=0.1)
+    assert "lastCycleMinutes" not in states or states["lastCycleMinutes"] != 10
+    assert states["cycleState"] == "idle"

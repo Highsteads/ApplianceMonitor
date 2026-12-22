@@ -550,7 +550,7 @@ def test_a_restart_within_the_window_is_one_cycle(plugin, joiner, meter, clock, 
     assert joiner.states["monthEnergyKwh"] == pytest.approx(0.29, abs=0.001)
     assert joiner.states["lastCycleCostGbp"] == pytest.approx(0.058, abs=0.001)
     assert joiner.states["monthCostGbp"] == pytest.approx(0.058, abs=0.001)
-    assert joiner.states["lastCycleMinutes"] == 14     # from the first start to the last stop
+    assert joiner.states["lastCycleMinutes"] == 15     # first start to last stop, nearest minute
 
 
 def test_a_restart_after_the_window_is_a_new_cycle(plugin, joiner, meter, clock, indigo_mod,
@@ -680,7 +680,7 @@ def test_a_meter_offline_part_way_is_recorded_as_cut_short(plugin, cuttable, met
     body = bodies(pushover)[1]
     # Messages sent at once use the Mac's own clock, as every message did before.
     cut = plugin_say(london(2026, 12, 18, 2, 18, 20))
-    assert f"stopped at {cut}, 9 minutes into its cycle" in body
+    assert f"stopped at {cut}, 10 minutes into its cycle" in body
     assert "meter stopped answering" in body and "about 0.3 kWh" in body
     check_wording(body)
 

@@ -3359,6 +3359,9 @@ class Plugin(indigo.PluginBase):
             # report a negative duration and poison the plausibility ceiling.
             # Treat the duration as unknown rather than as zero.
             minutes, duration_known = 0, False
+        # What is shown and logged is the nearest minute. The minimum-cycle
+        # test, the price and the learning keep the whole minutes passed.
+        shown_minutes = (finished_at - started_at + 30) // 60 if duration_known else 0
         # The energy check is on this part alone when the cycle was joined.
         seg_minutes, seg_known = minutes, duration_known
         if carry is not None:
@@ -3492,7 +3495,7 @@ class Plugin(indigo.PluginBase):
             peak_w    = max(peak_w, _f(carry.get("peak"), 0.0))
         _write_state(dev, "cycleState",         value="doorWait")
         _write_state(dev, "cycleFinishedAt",    value=finished_at)
-        _write_state(dev, "lastCycleMinutes",   value=minutes)
+        _write_state(dev, "lastCycleMinutes",   value=shown_minutes)
         _write_state(dev, "lastCyclePeakWatts", value=peak_w,
                      uiValue=f"{peak_w:.0f} W")
         _write_state(dev, "lastCycleEnergyKwh", value=round(kwh_used, 3),
@@ -3561,14 +3564,14 @@ class Plugin(indigo.PluginBase):
                 cost_txt = f", ~£{cost_gbp:.2f} @ {rate_p:.1f}p house energy cost"
             else:
                 cost_txt = f", ~£{cost_gbp:.2f} @ {rate_p:.1f}p" if cost_gbp > 0 else ""
-            log(f"{dev.name}: cycle ended (duration {minutes} min, "
+            log(f"{dev.name}: cycle ended (duration {shown_minutes} min, "
                 f"peak {peak_w:.0f} W, used {kwh_used:.3f} kWh{cost_txt})")
         else:
-            log(f"{dev.name}: cycle ended (duration {minutes} min, "
+            log(f"{dev.name}: cycle ended (duration {shown_minutes} min, "
                 f"peak {peak_w:.0f} W, energy not measured)")
         if interrupted:
             log(f"{dev.name}: that cycle was cut short, so it is recorded as interrupted")
-        return {"cycleFinishedAt": finished_at, "lastCycleMinutes": minutes,
+        return {"cycleFinishedAt": finished_at, "lastCycleMinutes": shown_minutes,
                 "lastCycleEnergyKwh": round(kwh_used, 3) if kwh_known else 0.0}
 
     def _new_load(self, dev):
