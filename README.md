@@ -2,7 +2,7 @@
 
 **Know when the washing is done, and when the fridge is in trouble, from the power they draw.**
 
-**Version:** 1.16.1 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later, and a plug or meter that reports watts
+**Version:** 1.16.2 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later, and a plug or meter that reports watts
 
 **[Read the full guide](https://highsteads.github.io/ApplianceMonitor/)** — setting up, what everything means, and what to do when something goes wrong.
 
@@ -43,6 +43,8 @@ Any Indigo device that reports an appliance's power in watts. I use Shelly plugs
 The [full guide](https://highsteads.github.io/ApplianceMonitor/) goes through each step, explains every setting, and shows how to tune the thresholds for other appliances.
 
 ## What's new
+
+**v1.16.2** — A message about a fridge or freezer that could not be sent is now kept and tried again, instead of being lost. If the trouble is over by the time it gets through, it says there was a problem earlier and gives the times.
 
 **v1.16.1** — The length of a finished cycle is given to the nearest minute, so 57 minutes and 58 seconds reads as 58 and not 57. Cycles already recorded stay as they are.
 

@@ -6,8 +6,8 @@
 #              notifications directly and also fires three Indigo custom
 #              events: cycleStarted, doorReady, socketReminder.
 # Author:      CliveS & Claude Opus 5, Claude Opus 5.5, Claude Fable 5.2, Claude Sonnet 5.5; Claude Opus 5.6 (1.16.1)
-# Date:        22-12-2026
-# Version:     1.16.1
+# Date:        28-12-2026
+# Version:     1.16.2
 #
 # v1.16.0 (17-12-2026): deep review fixes (65 confirmed findings, batches A
 #   and B, merged) and new actions. Fridge: a run must last a minute to end
@@ -350,7 +350,7 @@ import traceback
 # ============================================================
 
 PLUGIN_ID       = "com.clives.indigoplugin.appliancemonitor"
-PLUGIN_VERSION  = "1.16.1"
+PLUGIN_VERSION  = "1.16.2"
 PUSHOVER_PLUGIN = "io.thechad.indigoplugin.pushover"
 TICK_SECONDS    = 20
 
@@ -387,6 +387,11 @@ CYCLE_STATE_VERSION    = 1
 FAULT_REPEAT_SECONDS   = 3600
 # Fridge and freezer health (1.15.0), device type coolingMonitor.
 COOLING_TYPE           = "coolingMonitor"
+COOLING_RETRY_SECONDS  = 60           # a message nobody took is tried again this soon ...
+COOLING_RETRY_FAST     = 10           # ... this many times, then every COOLING_RETRY_SLOW
+COOLING_RETRY_SLOW     = 900
+COOLING_OWED_KEEP      = 5            # at most this many messages waiting per fridge
+COOLING_OWED_MAX_AGE   = 2 * 86400    # a problem that is over is given up after two days
 COOLING_SAVE_SECONDS   = 300          # history saved at most every five minutes
 COOLING_POWER_KEYS     = ("powerWatts", "power", "curEnergyLevel")   # tried in turn when blank
 NEARLY_FINISHED_MINUTES = 10         # the Nearly Finished event fires this close to the end
@@ -1159,6 +1164,8 @@ class Plugin(indigo.PluginBase):
         self.trace           = {}   # {dev.id: {"started": epoch, "bins": {}, "saved": epoch}}
         self.prog_last_name  = {}   # {dev.id: name last announced as identified}
         self.held_mem        = {}   # {dev.id: heldNotice JSON as last written}
+        self._push_failed    = False
+        self.owed_mem        = {}   # {dev.id: undeliveredNotice JSON as last written}
         self.door_rt         = {}   # {dev.id: {"prev": "open"|"closed"|None, "opened_finishing": bool,
                                     #           "fault": epoch of last door-sensor warning}}
         self.noted           = set()  # (dev.id, feature) already told "not yet proven"
@@ -1312,6 +1319,7 @@ class Plugin(indigo.PluginBase):
         except Exception:
             self.logger.exception(f"[{dev.name}] could not remove its learned programmes")
         self.trace.pop(dev.id, None)
+        self.owed_mem.pop(dev.id, None)
         try:
             self._cool_file()
             self.cool_devices.pop(dev.id, None)
@@ -1601,21 +1609,24 @@ class Plugin(indigo.PluginBase):
         if self.debug:
             self.logger.debug(f"[{dev.name}] event {event_id} -> {fired} trigger(s)")
 
-    def _send_pushover(self, dev, title, body):
+    def _send_pushover(self, dev, title, body, quiet=False):
         """Send a Pushover notification using per-device settings.
 
         Returns the number of recipients the message was handed to the Pushover
         plugin for. That is not proof of delivery: a rejected user key does not
-        raise here. The notification path ignores it; a failure is logged.
+        raise here. A failure is logged, at debug level when quiet (a message
+        being tried again, whose first failure was logged in full).
 
         The pushoverEnabled box (default ticked) switches the channel off for an
         email-only appliance, quietly, instead of warning on every alert.
         """
+        self._push_failed = False           # True when a send was tried and nobody took it
         if not _as_bool(dev.pluginProps.get("pushoverEnabled", True), True):
             return 0
         pushover = indigo.server.getPlugin(PUSHOVER_PLUGIN)
         if not pushover or not pushover.isEnabled():
-            self.logger.warning(
+            self.logger.log(
+                logging.DEBUG if quiet else logging.WARNING,
                 f"[{dev.name}] Pushover plugin not enabled — message not sent: {body}"
             )
             return 0
@@ -1656,10 +1667,12 @@ class Plugin(indigo.PluginBase):
                 if self.debug:
                     self.logger.debug(f"[{dev.name}] Pushover sent to {who}: {title} / {body}")
             except Exception:
-                self.logger.exception(f"[{dev.name}] Pushover send to {who} failed")
+                self.logger.log(logging.DEBUG if quiet else logging.ERROR,
+                                f"[{dev.name}] Pushover send to {who} failed", exc_info=True)
+        self._push_failed = delivered == 0
         return delivered
 
-    def _send_email(self, dev, subject, body):
+    def _send_email(self, dev, subject, body, quiet=False):
         """Email the same notification to any per-device recipients.
 
         Returns the number of addresses handed to Email+ (see _send_pushover):
@@ -1691,8 +1704,9 @@ class Plugin(indigo.PluginBase):
                     self.logger.debug(
                         f"[{dev.name}] email sent to {_mask_email(addr)}: {subject}")
             except Exception:
-                self.logger.exception(
-                    f"[{dev.name}] email send to {_mask_email(addr)} failed")
+                self.logger.log(logging.DEBUG if quiet else logging.ERROR,
+                                f"[{dev.name}] email send to {_mask_email(addr)} failed",
+                                exc_info=True)
         return delivered
 
     # Per-event notification settings: the pluginProps key that gates sending,
@@ -2189,42 +2203,207 @@ class Plugin(indigo.PluginBase):
 
     def _cool_notify(self, dev, health, facts, name):
         """Tell about a problem once when it starts or changes, and once when it
-        is over. What was last told is kept in the notifiedProblem state, so a
-        restart, a passing meter fault or a repeat of the same verdict never
-        sends it again. A meter that cannot be read counts only when the box
-        for it is ticked or it has been silent longer than the fridge rests."""
+        is over. What was last acted on is kept in the notifiedProblem state, so
+        a restart, a passing meter fault or a repeat of the same verdict never
+        runs the triggers or sends the message again. A meter that cannot be
+        read counts only when the box for it is ticked or it has been silent
+        longer than the fridge rests.
+
+        A message nobody took is kept apart from that (1.16.2), in the
+        undeliveredNotice state, and tried again until it is taken. Until then
+        a fault that began while Pushover was down was never told at all, and
+        its all-clear was the first message anyone had.
+        """
+        if not self._cool_notify_change(dev, health, facts, name):
+            self._cool_send_owed(dev, health, facts, name)
+
+    def _cool_notify_change(self, dev, health, facts, name):
+        """Act on a change of health. False when there was none to act on."""
         props = dev.pluginProps
         meter_too = _as_bool(props.get("notifyMeterFault"), False)
         if health == "meterFault" and not (meter_too or facts.get("silentLong")):
-            return
+            return False
         last = dev.states.get("notifiedProblem") or ""
         if last not in cooling.TOLD_KEYS:
             last = ""
         told = cooling.told_key(health, facts)
-        if health in cooling.PROBLEMS and told != last:
-            if last == "meterSilent" and told == "meterFault":
-                return      # a long silence was told; a shorter one is not news
-            _write_state(dev, "notifiedProblem", value=told)
-            self._fire_event(dev, "coolingProblem")
-            send = _as_bool(props.get("notifyProblems", True), True)
-        elif health not in cooling.PROBLEMS and last:
-            _write_state(dev, "notifiedProblem", value="")
-            self._fire_event(dev, "coolingRecovered")
-            send = _as_bool(props.get("notifyRecovered", True), True)
+        started = health in cooling.PROBLEMS and told != last
+        ended = health not in cooling.PROBLEMS and bool(last)
+        if not (started or ended):
+            return False
+        if started and last == "meterSilent" and told == "meterFault":
+            return False      # a long silence was told; a shorter one is not news
+        _write_state(dev, "notifiedProblem", value=told if started else "")
+        self._fire_event(dev, "coolingProblem" if started else "coolingRecovered")
+
+        now = int(time.time())
+        owed = self._owed_items(dev)
+        keep = [i for i in owed if i["kind"] == "history"]
+        missed = next((i for i in owed if i["kind"] == "problem"), None)
+        tell_problems = _as_bool(props.get("notifyProblems", True), True)
+        if (started and missed is not None and tell_problems
+                and not (missed["key"] == "meterFault" and told == "meterSilent")):
+            # One problem has turned into another. The first was never told, so
+            # it is kept as over; a meter fault gone on for long is the same one.
+            keep.append(dict(missed, kind="history", ended=now, tries=0, next=0))
+        if ended and missed is not None and tell_problems:
+            # Nobody heard that it was wrong, so an all-clear alone would puzzle.
+            # Somebody who had the email is emailed the end of it, if they want that.
+            item = dict(missed, kind="history", ended=now, tries=0, next=0,
+                        emailed=missed["emailed"] and not _as_bool(
+                            props.get("notifyRecovered", True), True))
         else:
-            return
-        if not send:
-            return
-        try:
-            words = cooling.message(name, health, last, facts)
-        except Exception:
-            self.logger.exception(f"[{dev.name}] could not word the message")
+            send = tell_problems if started else _as_bool(props.get("notifyRecovered", True), True)
             words = None
-        if not words:
+            if send:
+                try:
+                    words = cooling.message(name, health, last, facts)
+                except Exception:
+                    self.logger.exception(f"[{dev.name}] could not word the message")
+            if not words:
+                self._set_owed(dev, keep)
+                return True
+            item = {"kind": "problem" if started else "recovery", "key": told,
+                    "title": words[0], "body": words[1], "since": now,
+                    "ended": 0 if started else now, "tries": 0, "next": 0,
+                    "emailed": False, "push_owed": False}
+        # Kept before it is tried, so that a stop in mid-send does not lose it.
+        self._set_owed(dev, keep + [item])
+        if self._cool_deliver(dev, item, *self._owed_words(item, name, first=True)):
+            self._set_owed(dev, keep)
+            return True
+        self._owed_failed(item, int(time.time()))
+        self._set_owed(dev, keep + [item])
+        self.logger.warning(f"[{dev.name}] that message did not get through, so it is kept and "
+                            f"tried again until it is taken.")
+        return True
+
+    def _owed_items(self, dev):
+        """The messages nobody has taken yet, oldest first. Read from memory once
+        written, as dev.states may not refresh within the same tick."""
+        raw = self.owed_mem.get(dev.id)
+        if raw is None:
+            raw = dev.states.get("undeliveredNotice") or ""
+        if not raw:
+            return []
+        try:
+            return [{"kind": i["kind"], "key": str(i["key"]), "title": str(i["title"]),
+                     "body": str(i["body"]), "since": int(i["since"]), "ended": int(i["ended"]),
+                     "tries": int(i["tries"]), "next": int(i["next"]),
+                     "emailed": i.get("emailed") is True,
+                     "push_owed": i.get("push_owed") is True}
+                    for i in json.loads(raw)["items"]
+                    if i["kind"] in ("problem", "history", "recovery")]
+        except Exception:
+            self.logger.warning(f"[{dev.name}] the record of messages waiting to be sent was "
+                                f"damaged and has been dropped.")
+            self._set_owed(dev, [], force=True)
+            return []
+
+    def _set_owed(self, dev, items, force=False):
+        text = json.dumps({"items": items[-COOLING_OWED_KEEP:]}) if items else ""
+        have = self.owed_mem.get(dev.id)
+        if have is None:
+            have = dev.states.get("undeliveredNotice") or ""
+        self.owed_mem[dev.id] = text
+        if force or text != have:
+            _write_state(dev, "undeliveredNotice", value=text,
+                         uiValue=_say_count(len(items), "message") + " waiting" if items else "none")
+
+    @staticmethod
+    def _owed_failed(item, now):
+        """Note a failed try: again in a minute at first, then every 15."""
+        item["tries"] += 1
+        item["next"] = now + (COOLING_RETRY_SECONDS if item["tries"] < COOLING_RETRY_FAST
+                              else COOLING_RETRY_SLOW)
+
+    @staticmethod
+    def _owed_words(item, name, first=False):
+        """(title, body) for a kept message, saying when it was about."""
+        since = _say_when(item["since"]) or "an earlier time"
+        if item["kind"] == "history":
+            ended = _say_when(item["ended"]) or "a later time"
+            return (f"The {name} had a problem earlier",
+                    f"The {name} had a problem from {since} until {ended}, and the message "
+                    f"about it did not get through at the time. It said: "
+                    f"\"{item['title']}\". Check that what is inside is still cold.")
+        if first:
+            return item["title"], item["body"]
+        if item["kind"] == "problem":
+            return item["title"], (f"{item['body']} This was first noticed at {since}, but "
+                                   f"the message did not get through then.")
+        return item["title"], f"{item['body']} That was at {since}, but the message did not get through then."
+
+    def _cool_deliver(self, dev, item, title, body, quiet=False):
+        """True once a channel has taken the message, or when none is switched on.
+        Never raises: a fault here is a failed try. Email+ takes a message before
+        it has sent anything, so with the internet down it says yes while
+        Pushover fails: then Pushover alone is tried again (item["emailed"])."""
+        if not self._has_channel(dev):
+            return True
+        pushed = 0
+        push_failed = True
+        level = logging.DEBUG if quiet else logging.ERROR
+        try:
+            pushed = self._send_pushover(dev, title, body, quiet=quiet)
+            push_failed = self._push_failed
+        except Exception:
+            self.logger.log(level, f"[{dev.name}] could not send a message", exc_info=True)
+        if not item["emailed"]:
+            try:
+                item["emailed"] = self._send_email(dev, title, body, quiet=quiet) > 0
+            except Exception:
+                self.logger.log(level, f"[{dev.name}] could not send an email", exc_info=True)
+        # Once Pushover has failed, only Pushover will do, unless it is switched
+        # off here: one whose plugin is restarting has not delivered anything.
+        item["push_owed"] = ((item["push_owed"] or push_failed)
+                             and _as_bool(dev.pluginProps.get("pushoverEnabled", True), True))
+        return pushed > 0 or (item["emailed"] and not item["push_owed"])
+
+    @staticmethod
+    def _has_channel(dev):
+        props = dev.pluginProps
+        return (_as_bool(props.get("pushoverEnabled", True), True)
+                or (_as_bool(props.get("emailEnabled", True), True)
+                    and bool((props.get("emailRecipients") or "").replace(",", "").strip())))
+
+    def _cool_send_owed(self, dev, health, facts, name):
+        """Try again the messages nobody took. It only sends: no trigger runs."""
+        items = self._owed_items(dev)
+        if not items:
             return
-        title, body = words
-        self._send_pushover(dev, title, body)
-        self._send_email(dev, title, body)
+        if not self._has_channel(dev):
+            self._set_owed(dev, [])         # every channel has been switched off since
+            return
+        now = int(time.time())
+        left = []
+        failed = False                      # one failure is enough: a send can be slow
+        for item in items:
+            wanted = ("notifyRecovered" if item["kind"] == "recovery" else "notifyProblems")
+            if not _as_bool(dev.pluginProps.get(wanted, True), True):
+                continue
+            # A clock put back must not leave a message waiting for hours.
+            if failed or 0 < item["next"] - now <= COOLING_RETRY_SLOW:
+                left.append(item)
+                continue
+            if item["kind"] == "problem" and cooling.told_key(health, facts) == item["key"]:
+                try:
+                    words = cooling.message(name, health, "", facts)
+                except Exception:
+                    words = None
+                if words:
+                    item["title"], item["body"] = words      # how long it has been, brought up to date
+            if self._cool_deliver(dev, item, *self._owed_words(item, name), quiet=True):
+                log(f"{dev.name}: the message that could not be sent before has now been sent")
+                continue
+            failed = True
+            if item["ended"] and now - item["ended"] > COOLING_OWED_MAX_AGE:
+                self.logger.warning(f"[{dev.name}] a message could not be sent for two days and "
+                                    f"has been given up: {item['title']}")
+                continue
+            self._owed_failed(item, int(time.time()))
+            left.append(item)
+        self._set_owed(dev, left)
 
     def _cool_validate(self, valuesDict, devId):
         errors = indigo.Dict()

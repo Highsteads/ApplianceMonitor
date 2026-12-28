@@ -805,6 +805,11 @@
                 <TriggerLabel>Problem last told about changes (blank when none)</TriggerLabel>
                 <ControlPageLabel>Problem Last Told About</ControlPageLabel>
             </State>
+            <State id="undeliveredNotice">
+                <ValueType>String</ValueType>
+                <TriggerLabel>Message waiting to be sent changes (blank when none)</TriggerLabel>
+                <ControlPageLabel>Message Waiting To Be Sent</ControlPageLabel>
+            </State>
             <State id="quietLimitMinutes">
                 <ValueType>Integer</ValueType>
                 <TriggerLabel>Not-running limit (minutes) changes</TriggerLabel>

@@ -7,6 +7,12 @@ nav_order: 10
 
 The newest version is at the top.
 
+## 1.16.2 — 28 December 2026
+
+**A message about a fridge or freezer is no longer lost when it cannot be sent.** If neither Pushover nor email would take the message that a freezer had stopped, the plugin noted the problem and never tried again, so the first thing you heard could be that it was running again. Now the message is kept, through a restart too, and tried again each minute for ten tries and then every quarter of an hour. If the trouble is over before it gets through, you get one message saying there was a problem earlier, with the times, and that one is given up after two days. The triggers run once for each change, as before.
+
+It can only try again when Pushover or email refuses the message. One that they accept and then fail to deliver looks to the plugin like one that arrived.
+
 ## 1.16.1 — 22 December 2026
 
 The length of a finished cycle is given to the nearest minute, so 57 minutes and 58 seconds reads as 58 and not 57. Cycles already recorded stay as they are.
